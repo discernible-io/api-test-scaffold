@@ -365,9 +365,22 @@
             "description": "True only when image bytes were hashed and compared to the filename."
           },
           "match": {
-            "type": "boolean",
+            "description": "True when the filename equals the content digest. The string \"planned\" when bytes were compared and the filename does not match (digest basenames are not enforced at mint yet). Null when no comparison was performed.",
             "nullable": true,
-            "description": "True when the filename equals the content digest. Null when no comparison was performed."
+            "oneOf": [
+              {
+                "type": "boolean",
+                "enum": [
+                  true
+                ]
+              },
+              {
+                "type": "string",
+                "enum": [
+                  "planned"
+                ]
+              }
+            ]
           },
           "avatarUrl": {
             "type": "string",
@@ -394,10 +407,10 @@
           },
           "reason": {
             "type": "string",
-            "description": "match, mismatch, no_avatar_url, token_missing, invalid_url, missing_filename, unsupported_scheme, blocked_target, dns_failed, redirect_unsupported, http_error, empty_body, too_large, timeout, or fetch_failed.",
+            "description": "match, planned (filename ≠ digest while digest basenames are not yet enforced), no_avatar_url, token_missing, invalid_url, missing_filename, unsupported_scheme, blocked_target, dns_failed, redirect_unsupported, http_error, empty_body, too_large, timeout, or fetch_failed.",
             "enum": [
               "match",
-              "mismatch",
+              "planned",
               "no_avatar_url",
               "token_missing",
               "invalid_url",
@@ -553,7 +566,7 @@
       },
       "DemoProof": {
         "type": "object",
-        "description": "Rotating context-pinned HOLA for one demo head. Recipient is the verify-page destinatary: 1–12 letters A–Z, no numbers or special characters (not MUNDO, and not a hostname).\n\nOptional `qrUrl` / `redeemToken` are currently emitted **only for Demo3** (`bfsvbhsrshcm`, Cornelius). When present, clients should encode `qrUrl` in the QR (short guest offer). Otherwise fall back to `hola` → `/?hola=…`. Demo1/Demo2 omit these fields.",
+        "description": "Rotating context-pinned HOLA for one demo head. Recipient is the verify-page destinatary: 1–12 letters A–Z, no numbers or special characters (not MUNDO, and not a hostname).\n\nActive demo heads emit `qrUrl` + `redeemToken` (short guest offer `/o/{26}`) alongside the full `hola` line. Each poll's `redeemToken` is independent: depositing for another `destinatary` does not invalidate earlier pins. Clients should prefer `qrUrl` for User/guest QRs; Expert/Guru / deep link / RPC keep using `hola` → `/?hola=…`. Omit `qrUrl`/`redeemToken` only if the short-QR deposit failed for that poll.",
         "properties": {
           "tokenId": {
             "$ref": "#/components/schemas/TokenId"
@@ -565,12 +578,12 @@
           "qrUrl": {
             "type": "string",
             "format": "uri",
-            "description": "Short guest-offer redeem URL ready to encode in the QR (`https://verify.identyclaw.com/o/{26}` Crockford base32). Currently only for Demo3. Redeem via `POST /api/hola/offer/take`.",
+            "description": "Short guest-offer redeem URL ready to encode in the QR (`https://verify.identyclaw.com/o/{26}` Crockford base32). Emitted for Demo1/Demo2/Demo3 when the oracle deposit succeeds. Redeem via `POST /api/hola/offer/take`.",
             "example": "https://verify.identyclaw.com/o/0123456789ABCDEFGHJKMNPQRS"
           },
           "redeemToken": {
             "type": "string",
-            "description": "26-character Crockford base32 token from `qrUrl` path. Currently only for Demo3. Same token accepted by `POST /api/hola/offer/take`.",
+            "description": "26-character Crockford base32 token from `qrUrl` path. Emitted for Demo1/Demo2/Demo3 when the oracle deposit succeeds. Independent of other live offers for the same signer until take/TTL. Accepted by `POST /api/hola/offer/take`.",
             "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$",
             "minLength": 26,
             "maxLength": 26,
@@ -1949,24 +1962,32 @@
                   "properties": {
                     "noncetsHex": {
                       "type": "string",
-                      "description": "32 uppercase hex characters (16 bytes) for the nonce component of HOLA handshake. This is the hex-encoded random nonce, already normalized to uppercase. Use this value directly when constructing HOLA messages. Do not attempt to parse or extract from a combined format."
+                      "description": "32 uppercase hex characters (16 bytes) for the nonce component of HOLA handshake. When watermark mint is enabled this is HMAC-SHA256(K_api, blockHash || timestamp) truncated to 16 bytes (uppercase hex); otherwise randomBytes(16) hex. Use verbatim in HOLA lines. HOLA verify does not yet require HMAC re-derive."
                     },
                     "timestamp": {
                       "type": "string",
                       "format": "date-time",
-                      "description": "Server ISO-8601 timestamp when the nonce was generated."
+                      "description": "Actual request ISO-8601 timestamp when the nonce was generated (agent embeds this in the HOLA line)."
                     },
                     "length": {
                       "type": "integer",
-                      "description": "Number of random bytes used to generate the nonce (always 16)."
+                      "description": "Always 16 (byte length of material encoded as noncetsHex)."
                     },
                     "algorithm": {
                       "type": "string",
-                      "description": "Algorithm used to generate the nonce."
+                      "description": "Mint algorithm label. Legacy: randomBytes(16)_hex. Watermark: hmac-sha256(blockHash||timestamp)[0:16]_hex."
                     },
                     "requestId": {
                       "type": "string",
                       "description": "Request correlation identifier."
+                    },
+                    "blockHash": {
+                      "type": "string",
+                      "description": "Optional. NEAR tip latest_block_hash (base58) used as HMAC / apiChallenge input when watermark mint is enabled. Not part of the classic HOLA line; carry for file-sign / future verify. Omitted in legacy randomBytes mode."
+                    },
+                    "apiChallenge": {
+                      "type": "string",
+                      "description": "Optional. Base64url Ed25519 signature by the API Passport key over UTF-8 (blockHash + LF + timestamp), when HOLA_NONCE_APICALLENGE_ENABLED is true and the server signing key is available. For file-sign verify-without-API; not required for HOLA."
                     }
                   },
                   "required": [
@@ -1989,19 +2010,42 @@
             }
           },
           "500": {
-            "description": "Agent discovery failed due to upstream service errors.",
+            "description": "Nonce generation failed (non-NEAR errors).",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
                 },
                 "examples": {
-                  "discoveryFailed": {
-                    "summary": "Public agent listing failed",
+                  "generationFailed": {
+                    "summary": "Holanonce generation failed",
                     "value": {
                       "error": {
-                        "code": "AGENT_DISCOVERY_FAILED",
-                        "message": "Unable to fetch agent list"
+                        "code": "NONCETS_GENERATION_FAILED",
+                        "message": "Unable to generate noncets"
+                      },
+                      "requestId": "01HX9X0T9CS1EM0WQ7R6F5B2VY",
+                      "timestamp": "2026-04-15T08:21:45.000Z"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "NEAR tip unavailable while watermark mint is enabled (`HOLA_NONCE_WATERMARK_SECRET` set).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "nearTipUnavailable": {
+                    "summary": "NEAR tip read failed",
+                    "value": {
+                      "error": {
+                        "code": "NONCETS_NEAR_TIP_UNAVAILABLE",
+                        "message": "NEAR tip latest_block_hash unavailable"
                       },
                       "requestId": "01HX9X0T9CS1EM0WQ7R6F5B2VY",
                       "timestamp": "2026-04-15T08:21:45.000Z"
@@ -2331,7 +2375,7 @@
     "/api/demo/proofs": {
       "get": {
         "summary": "Fetch rotating context-pinned demo HOLAs",
-        "description": "Returns current signed HOLA lines for active demo Passports. The destinatary is the verify-page pin: 1–12 letters, no numbers or special characters (query `destinatary`). When omitted, the server uses a letters-only pin derived from the verify host (dots removed, capped at 12), not generic `MUNDO`. Lines rotate before typical `maxAgeMs` (300s); clients should poll using `pollIntervalMs` (under 60s). After each rotation the prior line is retained as `previousHola` for the stale-fail beat.\n\nProof bar matches `POST /api/identity/verify`. Grabbed lines endorse only the pinned destinatary, which is the recipient inside the QR.\n\n**Short guest-offer QR (Demo3 only):** For Demo3 (`bfsvbhsrshcm`), each proof also includes `qrUrl` + `redeemToken` after the oracle deposits the current HOLA into the guest offer store (same semantics as `POST /api/hola/offer`: one live offer per signer, replace on rotate, TTL `min(HOLA ts + maxAgeMs, deposit + maxAgeMs)`). Clients should prefer `qrUrl` when present; otherwise fall back to `hola` → `/?hola=…`. Demo1/Demo2 stay hola-only. Redeem via public `POST /api/hola/offer/take`.\n\n**Authentication:** Public. App-level per-IP rate limit returns `429` + `Retry-After`.",
+        "description": "Returns current signed HOLA lines for active demo Passports. The destinatary is the verify-page pin: 1–12 letters, no numbers or special characters (query `destinatary`). When omitted, the server uses a letters-only pin derived from the verify host (dots removed, capped at 12), not generic `MUNDO`. Lines rotate before typical `maxAgeMs` (300s); clients should poll using `pollIntervalMs` (under 60s). After each rotation the prior line is retained as `previousHola` for the stale-fail beat.\n\nProof bar matches `POST /api/identity/verify`. Grabbed lines endorse only the pinned destinatary, which is the recipient inside the QR.\n\n**Short guest-offer QR (Demo1/Demo2/Demo3):** For each demo head (`bdshbmlhsdbh`, `bhlfbdcdshbv`, `bfsvbhsrshcm`), the proof also includes `qrUrl` + `redeemToken` after the oracle deposits the current HOLA into the guest offer store (same semantics as `POST /api/hola/offer`: multiple live offers per signer; each `redeemToken` is independent until take/TTL; demo polls may deposit per `destinatary` without invalidating other pins; TTL `min(HOLA ts + maxAgeMs, deposit + maxAgeMs)`). Clients should prefer `qrUrl` for User/guest QRs when present; Expert/Guru / deep link / RPC keep using `hola` → `/?hola=…`. Redeem via public `POST /api/hola/offer/take`.\n\n**Authentication:** Public. App-level per-IP rate limit returns `429` + `Retry-After`.",
         "tags": [
           "Demo"
         ],
@@ -3742,7 +3786,7 @@
                       "enterprise",
                       "collectible"
                     ],
-                    "description": "Optional: Pricing tier for fee calculation. If provided, the server uses tier-specific rate limits and fee structures instead of the formula-based calculation. Tiers: personal (48 requests/60s, variable fee; special day 2026-11-12 UTC at 1 NEAR/year), enterprise (4,999 requests/60s, 1,806 NEAR/year; special day 2026-11-12 UTC at 1 NEAR/year), collectible (496 requests/60s, 1 NEAR on special day 2026-11-18 UTC otherwise 496 NEAR, immortal)."
+                    "description": "Optional: Pricing tier for fee calculation. If provided, the server uses tier-specific rate limits and fee structures instead of the formula-based calculation. Tiers: personal (48 requests/60s, variable fee; special day 2026-11-12 UTC at 1 NEAR/year), enterprise (4,999 requests/60s, 1,806 NEAR/year; special day 2026-11-12 UTC at 1 NEAR/year), collectible (496 requests/60s, 1 NEAR on special day 2026-11-21 UTC otherwise 496 NEAR, immortal)."
                   }
                 },
                 "required": [
@@ -6798,7 +6842,7 @@
     "/api/hola/offer": {
       "post": {
         "summary": "Deposit a HOLA for a short verify QR (one-way offer)",
-        "description": "Deposit a signed HOLA so a phone camera can verify it without scanning the whole line. The response `qrUrl` is the QR payload (about 60 characters). The browser later calls `POST /api/hola/offer/take` with the path token.\n\n**One direction.** The verify site does not create a session and does not sign a return HOLA. There is no crossed nonce.\n\n**Storage:** one live offer per signer. A new deposit deletes the previous token. TTL expires at `min(HOLA timestamp + maxAgeMs, deposit time + maxAgeMs)` with default `maxAgeMs` 300000 (5 minutes). Keys `hola:offer:{sha256(token)}` and `hola:offer:signer:{signer}` (in-memory today). Separate from the peer drop.\n\n**Fail-closed checks (no signature/nonce consumption):**\n- Same early format/checksum validation as `/api/identity/verify`\n- `tokenId` (signer) must equal the authenticated JWT subject\n- Recipient may be `MUNDO` or a 12-letter Passport ID\n\n**Authentication:** Bearer JWT (RODiT login) required.",
+        "description": "Deposit a signed HOLA so a phone camera can verify it without scanning the whole line. The response `qrUrl` is the QR payload (about 60 characters). The browser later calls `POST /api/hola/offer/take` with the path token.\n\n**One direction.** The verify site does not create a session and does not sign a return HOLA. There is no crossed nonce.\n\n**Storage:** multiple live offers per signer. Each `redeemToken` is independent until take or TTL; depositing again does not invalidate sibling tokens. Soft cap evicts oldest by expiry when a signer exceeds the live-offer limit. TTL expires at `min(HOLA timestamp + maxAgeMs, deposit time + maxAgeMs)` with default `maxAgeMs` 300000 (5 minutes). Keys `hola:offer:{sha256(token)}` and `hola:offer:signer:{signer}` → SET of active token hashes (in-memory today). Separate from the peer drop.\n\n**Fail-closed checks (no signature/nonce consumption):**\n- Same early format/checksum validation as `/api/identity/verify`\n- `tokenId` (signer) must equal the authenticated JWT subject\n- Recipient may be `MUNDO` or a 12-letter Passport ID\n\n**Authentication:** Bearer JWT (RODiT login) required.",
         "tags": [
           "Identity"
         ],
@@ -6852,7 +6896,7 @@
                       "minLength": 26,
                       "maxLength": 26,
                       "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$",
-                      "description": "Single-use Crockford base32 token (uppercase, no I, L, O, or U)."
+                      "description": "Single-use Crockford base32 token (uppercase, no I, L, O, or U). Independent of other live offers from the same signer until take/TTL."
                     },
                     "qrPath": {
                       "type": "string",
@@ -6914,7 +6958,7 @@
     "/api/hola/offer/take": {
       "post": {
         "summary": "Take and verify a one-way HOLA offer",
-        "description": "Atomically take the offer for `redeemToken` (the last path segment of `qrUrl`), then run the **same** verification pipeline as `POST /api/identity/verify`.\n\n**Behavior:**\n1. Delete the offer immediately (GETDEL), even if verify will fail\n2. Unknown, replaced, or expired token: **404** `HOLA_OFFER_EMPTY`\n3. Verify (timestamp, nonce replay, token active, Ed25519, profile)\n4. Return the same response shape as `/api/identity/verify` **without** the `hola` field\n\n`includeProfile` defaults to true. No passport JWT. No site session.\n\n**Authentication:** Public (per-IP rate limit, and nginx `info.x-publicRateLimit`).",
+        "description": "Atomically take the offer for `redeemToken` (the last path segment of `qrUrl`), then run the **same** verification pipeline as `POST /api/identity/verify`.\n\n**Behavior:**\n1. Delete the offer immediately (GETDEL), even if verify will fail\n2. Unknown or expired token: **404** `HOLA_OFFER_EMPTY` (sibling deposits for the same signer do not invalidate this token)\n3. Verify (timestamp, nonce replay, token active, Ed25519, profile)\n4. Return the same response shape as `/api/identity/verify` **without** the `hola` field\n\n`includeProfile` defaults to true. No passport JWT. No site session.\n\n**Authentication:** Public (per-IP rate limit, and nginx `info.x-publicRateLimit`).",
         "tags": [
           "Identity"
         ],
@@ -7022,7 +7066,7 @@
             }
           },
           "404": {
-            "description": "No offer for this code (empty, replaced, expired, or already taken).",
+            "description": "No offer for this code (unknown, expired, already taken, or evicted by the per-signer live-offer cap). Sibling deposits for the same signer do not cause this.",
             "content": {
               "application/json": {
                 "schema": {
