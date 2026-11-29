@@ -11,6 +11,8 @@ const {
   captureTestData,
   getRoditClientForTest,
   extractApiErrorInfo,
+  fetchDirect,
+  sleepMs,
 } = require("./test-utils");
 
 async function readResponseBodySafe(response) {
@@ -54,7 +56,9 @@ async function buildLikelyValidLoginBody(apiEndpoint) {
     // Keep deterministic fallback token id.
   }
 
-  const tsResp = await fetch(`${apiEndpoint}/api/login/timestamp`, { method: "GET" });
+  const tsResp = await fetchAuthContract(apiEndpoint, "/api/login/timestamp", {
+    method: "GET",
+  });
   const tsBody = await readResponseBodySafe(tsResp);
   const timestamp = Number(tsBody?.timestamp) || Math.floor(Date.now() / 1000);
 
@@ -63,6 +67,23 @@ async function buildLikelyValidLoginBody(apiEndpoint) {
     timestamp,
     roditid_base64url_signature: crypto.randomBytes(64).toString("base64url"),
   };
+}
+
+let lastAuthContractAtMs = 0;
+const AUTH_CONTRACT_MIN_INTERVAL_MS = 2100;
+
+/**
+ * Direct auth-contract fetch with lightweight pacing (no retry/hiding).
+ * Keeps probe traffic below login limiter bursts while still surfacing first-response failures.
+ */
+async function fetchAuthContract(apiEndpoint, path, init = {}) {
+  const now = Date.now();
+  const waitMs = AUTH_CONTRACT_MIN_INTERVAL_MS - (now - lastAuthContractAtMs);
+  if (waitMs > 0) {
+    await sleepMs(waitMs);
+  }
+  lastAuthContractAtMs = Date.now();
+  return fetchDirect(apiEndpoint, path, init);
 }
 
 /**
@@ -708,6 +729,7 @@ module.exports = {
   hasStructuredErrorPayload,
   extractLoginOrApiErrorCode,
   buildLikelyValidLoginBody,
+  fetchAuthContract,
   probeHttpRejection,
   runOpenapiContractCase,
   classifyOpenApiOperationSecurity,

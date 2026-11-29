@@ -40,6 +40,7 @@ const {
   readResponseBodySafe,
   extractLoginOrApiErrorCode,
   buildLikelyValidLoginBody,
+  fetchAuthContract,
   runOpenapiContractCase,
   hasStructuredErrorPayload,
 } = require("./openapi-contract-helpers");
@@ -1378,7 +1379,7 @@ const comprehensiveAuthenticationTests = {
           "roditid + timestamp from GET /api/login/timestamp, no signature field → MISSING_BASE64URL_SIGNATURE",
       },
       async (requestId) => {
-        const tsResponse = await fetch(`${apiEndpoint}/api/login/timestamp`, {
+        const tsResponse = await fetchAuthContract(apiEndpoint, "/api/login/timestamp", {
           method: "GET",
           headers: { "X-Request-ID": requestId },
         });
@@ -1388,7 +1389,7 @@ const comprehensiveAuthenticationTests = {
             `Needed valid login timestamp context for MISSING_BASE64URL_SIGNATURE probe, got status ${tsResponse.status}`,
           );
         }
-        const response = await fetch(`${apiEndpoint}/api/login`, {
+        const response = await fetchAuthContract(apiEndpoint, "/api/login", {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
@@ -1422,7 +1423,7 @@ const comprehensiveAuthenticationTests = {
         ref: "target-swagger.json /api/login/timestamp",
       },
       async (requestId) => {
-        const response = await fetch(`${apiEndpoint}/api/login/timestamp`, {
+        const response = await fetchAuthContract(apiEndpoint, "/api/login/timestamp", {
           method: "GET",
           headers: { "X-Request-ID": requestId },
         });
@@ -1454,7 +1455,7 @@ const comprehensiveAuthenticationTests = {
         note: "MISSING_LOGIN_IDENTIFIER when neither roditid nor accountid",
       },
       async (requestId) => {
-        const response = await fetch(`${apiEndpoint}/api/login`, {
+        const response = await fetchAuthContract(apiEndpoint, "/api/login", {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
@@ -1489,7 +1490,7 @@ const comprehensiveAuthenticationTests = {
         note: "LOGIN_IDENTIFIER_AMBIGUOUS when both roditid and accountid non-empty",
       },
       async (requestId) => {
-        const response = await fetch(`${apiEndpoint}/api/login`, {
+        const response = await fetchAuthContract(apiEndpoint, "/api/login", {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
@@ -1526,7 +1527,7 @@ const comprehensiveAuthenticationTests = {
         note: "LOGIN_PAYLOAD_DEPRECATED for legacy signature key",
       },
       async (requestId) => {
-        const response = await fetch(`${apiEndpoint}/api/login`, {
+        const response = await fetchAuthContract(apiEndpoint, "/api/login", {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
@@ -1563,7 +1564,7 @@ const comprehensiveAuthenticationTests = {
         note: "LOGIN_PAYLOAD_DEPRECATED when both signature fields non-empty",
       },
       async (requestId) => {
-        const response = await fetch(`${apiEndpoint}/api/login`, {
+        const response = await fetchAuthContract(apiEndpoint, "/api/login", {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
@@ -1600,7 +1601,7 @@ const comprehensiveAuthenticationTests = {
         note: "LOGIN_TIMESTAMP_AMBIGUOUS when both timestamp and timestamp_iso are provided",
       },
       async (requestId) => {
-        const tsResponse = await fetch(`${apiEndpoint}/api/login/timestamp`, {
+        const tsResponse = await fetchAuthContract(apiEndpoint, "/api/login/timestamp", {
           method: "GET",
           headers: { "X-Request-ID": requestId },
         });
@@ -1610,7 +1611,7 @@ const comprehensiveAuthenticationTests = {
             `Needed valid login timestamp challenge for ambiguous timestamp probe, got status ${tsResponse.status}`,
           );
         }
-        const response = await fetch(`${apiEndpoint}/api/login`, {
+        const response = await fetchAuthContract(apiEndpoint, "/api/login", {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
@@ -1647,7 +1648,7 @@ const comprehensiveAuthenticationTests = {
         note: "INVALID_LOGIN_TIMESTAMP when timestamp is missing or not valid Unix seconds",
       },
       async (requestId) => {
-        const response = await fetch(`${apiEndpoint}/api/login`, {
+        const response = await fetchAuthContract(apiEndpoint, "/api/login", {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
@@ -1712,7 +1713,7 @@ const comprehensiveAuthenticationTests = {
       { method: "POST", expectedStatus: 401 },
       async (requestId) => {
         const loginBody = await buildLikelyValidLoginBody(apiEndpoint);
-        const response = await fetch(`${apiEndpoint}/api/login`, {
+        const response = await fetchAuthContract(apiEndpoint, "/api/login", {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
@@ -1751,10 +1752,12 @@ const comprehensiveAuthenticationTests = {
         } catch (_) {
           // fallback 64-char hex placeholder
         }
-        const tsResp = await fetch(`${apiEndpoint}/api/login/timestamp`, { method: "GET" });
+        const tsResp = await fetchAuthContract(apiEndpoint, "/api/login/timestamp", {
+          method: "GET",
+        });
         const tsBody = await readResponseBodySafe(tsResp);
         const timestamp = Number(tsBody?.timestamp) || Math.floor(Date.now() / 1000);
-        const response = await fetch(`${apiEndpoint}/api/login`, {
+        const response = await fetchAuthContract(apiEndpoint, "/api/login", {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
@@ -1782,7 +1785,7 @@ const comprehensiveAuthenticationTests = {
       "/api/login",
       { method: "POST", expectedStatus: 415 },
       async (requestId) => {
-        const response = await fetch(`${apiEndpoint}/api/login`, {
+        const response = await fetchAuthContract(apiEndpoint, "/api/login", {
           method: "POST",
           headers: {
             "Content-Type": "text/plain",
@@ -1807,7 +1810,7 @@ const comprehensiveAuthenticationTests = {
       { method: "POST", expectedStatus: 500 },
       async (requestId) => {
         const loginBody = await buildLikelyValidLoginBody(apiEndpoint);
-        const response = await fetch(`${apiEndpoint}/api/login`, {
+        const response = await fetchAuthContract(apiEndpoint, "/api/login", {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
