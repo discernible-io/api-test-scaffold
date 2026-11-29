@@ -5,7 +5,12 @@ const fs = require("fs");
 const path = require("path");
 
 const MINIMUM_AGE_DAYS = 3;
-const MINIMUM_AGE_EXCEPTIONS = new Set(["@rodit/rodit-auth-be"]);
+const MINIMUM_AGE_EXCEPTIONS = new Set([
+  "@rodit/rodit-auth-be",
+  "@rodit/hola-client",
+  "@rodit/sign-file",
+  "@rodit/verify-signature",
+]);
 const PACKAGE_SECTIONS = ["dependencies", "devDependencies", "optionalDependencies"];
 const PACKAGE_JSON_PATHS = ["package.json"];
 
