@@ -11,11 +11,13 @@ const nacl = require('tweetnacl');
 const {
   logger,
   stateManager,
-  authenticate_webhook,
   extractWebhookSignerKey,
   extractWebhookSessionId,
-  processWebhookEvent,
-} = require('../../sdk');
+  webhookHandler,
+} = require("@rodit/rodit-auth-be");
+const { processWebhookEvent } = webhookHandler;
+// Not on the 10.1.0 public barrel yet.
+const { authenticate_webhook } = require("../utils/rodit-auth-compat");
 const { captureTestData, getRoditClientForTest, extractApiErrorInfo } = require('./test-utils');
 const identyclawApiTests = require('./identyclaw-api');
 

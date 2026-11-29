@@ -8,7 +8,7 @@
 
 const { ulid } = require('ulid');
 // Import SDK components using the new interface
-const { logger, stateManager } = require('../../sdk');
+const { logger, stateManager } = require('@rodit/rodit-auth-be');
 const { captureTestData, getRoditClientForTest, createTestRoditClient, extractApiErrorInfo, isPermissionDeniedCaughtError, buildAdminAuthSkippedDetails } = require('./test-utils');
 const { readResponseBodySafe, runOpenapiContractCase } = require("./openapi-contract-helpers");
 
@@ -493,7 +493,7 @@ const sessionManagementTests = {
 
     try {
       // Use SDK authentication instead of manual approach
-      const { RoditClient } = require('../../sdk');
+      const { RoditClient } = require('@rodit/rodit-auth-be');
 
       // Test 1: Create multiple concurrent sessions using SDK
       const sessionCount = 3;
@@ -673,7 +673,7 @@ const sessionManagementTests = {
 
     try {
       // Create isolated admin client to avoid token invalidation from concurrent tests
-      const { RoditClient } = require('../../sdk');
+      const { RoditClient } = require('@rodit/rodit-auth-be');
       const adminClient = await RoditClient.createTestInstance();
       const adminLoginResult = await adminClient.login_server();
       const adminToken = adminLoginResult?.jwt_token;

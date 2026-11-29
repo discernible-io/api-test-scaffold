@@ -8,7 +8,7 @@
 
 const { ulid } = require('ulid');
 // Import SDK components using the new interface
-const { logger } = require('../../sdk');
+const { logger } = require('@rodit/rodit-auth-be');
 const { captureTestData, getRoditClientForTest, extractApiErrorInfo, isPermissionDeniedErrorInfo, buildAdminAuthSkippedDetails } = require('./test-utils');
 const targetSwagger = require('../../api-docs/target-swagger.json');
 const { listPrivilegedPathsFromOpenApi } = require('./openapi-contract-helpers');

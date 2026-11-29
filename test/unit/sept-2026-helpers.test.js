@@ -3,23 +3,24 @@
  * Unit tests for Sept 2026 harness-relevant helpers (no live API).
  * - formatOutboundWebhookTargetUrl (9.16.2 path join)
  * - login-nonce normalize / signing payload (9.16.2 optional login nonce)
- * Run: node sdk/test/sept-2026-helpers.test.js
+ * Run: node test/unit/sept-2026-helpers.test.js
  */
 
 "use strict";
 
 const assert = require("assert");
-const path = require("path");
+const { createRequire } = require("module");
 
+const packageRequire = createRequire(require.resolve("@rodit/rodit-auth-be"));
 const {
   formatOutboundWebhookTargetUrl,
-} = require(path.join(__dirname, "../lib/middleware/webhookhandlermw"));
+} = packageRequire("./lib/middleware/webhookhandlermw");
 const {
   normalizeOptionalLoginNonce,
   buildLoginSigningMessageBytes,
   generateLoginNonce,
   tryConsumeLoginNonce,
-} = require(path.join(__dirname, "../lib/auth/login-nonce"));
+} = packageRequire("./lib/auth/login-nonce");
 
 let passed = 0;
 let failed = 0;

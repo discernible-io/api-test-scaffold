@@ -38,7 +38,7 @@ docs
 # Host / CI tooling not required at container runtime
 scripts
 stress
-sdk/test
+test
 nginx
 nginx.Dockerfile
 api.Dockerfile

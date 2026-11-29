@@ -3,17 +3,17 @@ const crypto = require("crypto");
 const express = require("express");
 const { ulid } = require("ulid");
 
-// Import SDK and create temporary client to access logger (following servertest-rodit pattern)
-const { 
+// Published RODiT auth package (was vendored under sdk/)
+const {
   RoditClient,
-  roditManager, 
-  stateManager, 
+  roditManager,
+  stateManager,
   blockchainService,
   sendError,
   config,
-  createWebhookHandler,
-  WebhookEventHandlerFactory,
-} = require('../sdk');
+  webhookHandler: webhookHandlerApi,
+} = require("@rodit/rodit-auth-be");
+const { createWebhookHandler, WebhookEventHandlerFactory } = webhookHandlerApi;
 
 const tempClient = new RoditClient();
 const logger = tempClient.getLogger();

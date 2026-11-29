@@ -3,7 +3,7 @@
 const crypto = require("crypto");
 const path = require("path");
 const { ulid } = require("ulid");
-const { logger, roditManager, stateManager, config } = require("../sdk");
+const { logger, roditManager, stateManager, config } = require("@rodit/rodit-auth-be");
 const { verifyTlsConnectivity } = require("./utils/tls-check");
 const { logSuiteOutcome } = require("./test-modules/test-utils");
 const {
@@ -35,6 +35,7 @@ const testModuleMapping = {
   policyDocuments: "./test-modules/policy-documents",
   schemaDocumentation: "./test-modules/schema-documentation",
   openapiSurface: "./test-modules/openapi-surface",
+  filesignPublickey: "./test-modules/filesign-publickey",
   subagentAuthorization: "./test-modules/subagent-authorization",
   webhooks: "./test-modules/webhooks",
   holaVerificationCoverage: "./test-modules/hola-verification-coverage",
@@ -782,7 +783,7 @@ async function enhancedClient(config) {
     }
 
     logger.infoWithContext("Attempting server login", logContext);
-    const { RoditClient } = require("../sdk");
+    const { RoditClient } = require("@rodit/rodit-auth-be");
     const client = await RoditClient.create("client");
     const loginResult = await client.login_server_withaccountid();
 

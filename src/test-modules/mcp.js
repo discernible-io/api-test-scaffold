@@ -8,10 +8,10 @@
 
 const { ulid } = require('ulid');
 // Import SDK components using the new interface
-const { logger, stateManager } = require('../../sdk');
+const { logger, stateManager } = require('@rodit/rodit-auth-be');
 const { captureTestData, getRoditClientForTest, extractApiErrorInfo } = require('./test-utils');
 const { probeHttpRejection } = require('./openapi-contract-helpers');
-const { RoditClient } = require('../../sdk');
+const { RoditClient } = require('@rodit/rodit-auth-be');
 
 /**
  * MCP tests module

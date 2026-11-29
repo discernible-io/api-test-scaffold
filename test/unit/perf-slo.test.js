@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Performance SLO helper unit tests (no live API).
- * Run: node sdk/test/perf-slo.test.js
+ * Run: node test/unit/perf-slo.test.js
  */
 
 "use strict";

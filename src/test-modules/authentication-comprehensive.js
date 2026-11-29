@@ -26,7 +26,7 @@ const {
   isNonEmptyUrlClaim,
   validateFederatedLoginTarget,
   login_server: authMwLoginServer,
-} = require("../../sdk");
+} = require("@rodit/rodit-auth-be");
 const { ensureProtocol } = utils;
 const {
   captureTestData,

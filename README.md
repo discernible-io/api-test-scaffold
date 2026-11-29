@@ -51,6 +51,7 @@ Suite names map to modules under `src/test-modules/` (see `src/test-system.js`).
 | `authenticationComprehensive` | All login methods and dual-target federated login | ✓ | ✓ | — |
 | `schemaDocumentation` | Live API vs pinned OpenAPI/schema docs | ✓ | ✓ | — |
 | `openapiSurface` | OpenAPI 1.1.9+ discovery/docs/demo/funnel/concierge/public identity/HOLA drop+offer | ✓ | ✓ | — |
+| `filesignPublickey` | File-sign helpers + publickey views (api-pubkey, check-hmac, rodit_token/timeline/status) via `@rodit/sign-file` / `verify-signature` / `hola-client` | ✓ | ✓ | — |
 | `authentication` | Basic login and token probe | ✓ | ✓ | ✓ |
 | `contentType` | Content-Type / media-type handling | ✓ | ✓ | — |
 | `errorHandling` | Error response shape | ✓ | ✓ | — |
@@ -88,8 +89,8 @@ Deploy wiring lives in [`.github/workflows/deploy.yml`](.github/workflows/deploy
 | Document | Summary |
 | --- | --- |
 | [`TODO.md`](TODO.md) | Prioritized security and compliance backlog from static review against external standards |
-| [`sdk/README.md`](sdk/README.md) | RODiT Authentication SDK: setup, configuration, API reference, and troubleshooting |
-| [`sdk/CHANGELOG.md`](sdk/CHANGELOG.md) | SDK version history and breaking changes |
+| [`src/utils/rodit-auth-compat.js`](src/utils/rodit-auth-compat.js) | Temporary helpers for symbols not yet on the `@rodit/rodit-auth-be` public barrel |
+| [`docs/RODIT-AUTH-BE-PUBLIC-EXPORTS-SPEC.md`](docs/RODIT-AUTH-BE-PUBLIC-EXPORTS-SPEC.md) | Spec for SDK maintainers: restore missing public barrel exports |
 | [`api-docs/testhola-past-run-teaching-snapshot.md`](api-docs/testhola-past-run-teaching-snapshot.md) | Teaching snapshot from a past Hola test run |
 | [`docs/TRANSFER-TEST-REPORT.md`](docs/TRANSFER-TEST-REPORT.md) | Dated C4 ownership-transfer run: explorer txs + old-login FAIL / new-login PASS pairing |
 | [`docs/ONCHAIN.md`](docs/ONCHAIN.md) | On-chain mint / login / transfer explorer index for the contest run |

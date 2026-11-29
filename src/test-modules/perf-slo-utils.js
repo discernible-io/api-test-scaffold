@@ -7,7 +7,7 @@
 
 const nacl = require("tweetnacl");
 const { ulid } = require("ulid");
-const { logger, utils } = require("../../sdk");
+const { logger, utils } = require("@rodit/rodit-auth-be");
 const { unixTimeToDateString } = utils;
 const { fetchDirect, bearerAuthorizationHeader } = require("./test-utils");
 const {

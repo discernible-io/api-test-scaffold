@@ -33,7 +33,7 @@ const {
   validateAvatarContentHash,
   validateVerifyResponseShape,
 } = require('./openapi-contract-helpers');
-const { logger } = require('../../sdk');
+const { logger } = require('@rodit/rodit-auth-be');
 
 // Coverage tracking
 const coverageTracker = {

@@ -7,7 +7,7 @@ const path = require("path");
 const MINIMUM_AGE_DAYS = 3;
 const MINIMUM_AGE_EXCEPTIONS = new Set(["@rodit/rodit-auth-be"]);
 const PACKAGE_SECTIONS = ["dependencies", "devDependencies", "optionalDependencies"];
-const PACKAGE_JSON_PATHS = ["package.json", "sdk/package.json"];
+const PACKAGE_JSON_PATHS = ["package.json"];
 
 function npmView(spec, field) {
   try {

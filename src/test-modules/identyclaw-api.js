@@ -4,7 +4,7 @@
  */
 
 const { ulid } = require("ulid");
-const { logger } = require('../../sdk');
+const { logger } = require('@rodit/rodit-auth-be');
 const {
   getRoditClientForTest,
   fetchDirect,

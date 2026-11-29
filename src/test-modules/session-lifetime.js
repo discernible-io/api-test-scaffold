@@ -6,14 +6,12 @@
 "use strict";
 
 const { ulid } = require("ulid");
+const { RoditClient, logger, config } = require("@rodit/rodit-auth-be");
 const {
-  RoditClient,
-  logger,
-  config,
   resolveSessionExpirationUnix,
   resolveCredentialExpirationUnix,
   parseRoditJwtDurationSeconds,
-} = require("../../sdk");
+} = require("../utils/rodit-auth-compat");
 const {
   FALLBACK_DEFAULTS,
   getSessionTtlSeconds,

@@ -10,8 +10,7 @@ const SYNTAX_CHECK_FILES = [
   "src/test-system.js",
   "src/test-modules/test-utils.js",
   "src/test-modules/client-fault-resilience.js",
-  "sdk/index.js",
-  "sdk/services/configsdk.js",
+  "src/utils/rodit-auth-compat.js",
 ];
 
 function syntaxCheck() {
@@ -64,7 +63,7 @@ function validateSdkConfig() {
   process.env.NODE_CONFIG_ENV = process.env.NODE_CONFIG_ENV || "development";
   process.env.NODE_ENV = process.env.NODE_ENV || "development";
 
-  const { config } = require(path.join(ROOT, "sdk"));
+  const { config } = require("@rodit/rodit-auth-be");
   const logger = {
     warn: () => {},
     warnWithContext: () => {},
@@ -80,36 +79,25 @@ function validateSdkConfig() {
   console.log("[ci-test] SDK configuration validation passed");
 }
 
-function runPerfSloTests() {
-  const testPath = path.join(ROOT, "sdk/test/perf-slo.test.js");
-  if (!fs.existsSync(testPath)) {
-    throw new Error(`Missing perf SLO test: ${testPath}`);
-  }
-  execFileSync(process.execPath, [testPath], {
-    stdio: "inherit",
-    cwd: path.join(ROOT, "sdk"),
-  });
-  console.log("[ci-test] Performance SLO helper tests passed");
-}
-
-function runSessionLifetimeTests() {
-  const testDir = path.join(ROOT, "sdk/test");
+function runUnitTests() {
+  const testDir = path.join(ROOT, "test/unit");
   const testFiles = fs
     .readdirSync(testDir)
     .filter((name) => name.endsWith(".test.js"))
     .sort();
 
   if (testFiles.length === 0) {
-    throw new Error(`No session lifetime tests found in ${testDir}`);
+    throw new Error(`No unit tests found in ${testDir}`);
   }
 
   for (const testFile of testFiles) {
     const testPath = path.join(testDir, testFile);
     execFileSync(process.execPath, [testPath], {
       stdio: "inherit",
-      cwd: path.join(ROOT, "sdk"),
+      cwd: ROOT,
       env: {
         ...process.env,
+        SUPPRESS_NO_CONFIG_WARNING: "1",
         NODE_CONFIG_ENV: process.env.NODE_CONFIG_ENV || "development",
         NODE_ENV: process.env.NODE_ENV || "development",
         SESSION_VALIDATION_CACHE_TTL: "0",
@@ -119,15 +107,14 @@ function runSessionLifetimeTests() {
     console.log(`[ci-test] ${testFile} passed`);
   }
 
-  console.log("[ci-test] Session lifetime tests passed");
+  console.log("[ci-test] Unit tests passed");
 }
 
 function main() {
   syntaxCheck();
   validateConfigMappings();
   validateSdkConfig();
-  runPerfSloTests();
-  runSessionLifetimeTests();
+  runUnitTests();
 }
 
 main();

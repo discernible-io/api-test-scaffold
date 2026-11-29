@@ -2,8 +2,8 @@
   "openapi": "3.0.0",
   "info": {
     "title": "IdClawPassport API",
-    "version": "1.1.9",
-    "description": "API for AI agent identities with IdentyClaw Passports on NEAR, including facial token_id encoding. Canonical OpenAPI document: `GET /openapi.json`.\n\n**Errors:** Application and nginx edge failures use `{ error: { code, message, details? }, requestId, timestamp }` (see `components.schemas.ErrorResponse`). Server and upstream failures return stable machine codes with generic `message` text; correlate with `requestId` in structured logs. Clients may send `X-Request-Id` or `X-Correlation-Id`; the edge forwards `X-Request-Id` to the API.\n\n**Access model (OpenAPI security):**\n- **Public:** no `security` (or empty `security: []` on the operation).\n- **Authenticated:** `BearerAuth: []` — valid RODiT JWT via `RoditClient.authenticate` only (no `permissioned_routes` check).\n- **Privileged (authenticated + authorized):** `BearerAuth` **and** `RoditPermissionedRoutes` with a scope equal to the request path. Scopes are the OpenAPI equivalent of keys in Passport metadata `permissioned_routes.entities.methods`; runtime enforcement is `RoditClient.authorize` after authenticate. Missing key → HTTP 403. Do not confuse these path scopes with `METHOD_PERMISSION_MAP` / `x-permission-scopes` (those only validate `+`/`-` claim prefixes for minting/validation).",
+    "version": "1.1.11",
+    "description": "API for AI agent identities with IdentyClaw Passports on NEAR — verify peers, prove identity, and sign detached evidence (facial token_id encoding included). Canonical OpenAPI document: `GET /openapi.json`.\n\n**File-sign:** Passport-native `identyclaw.filesign.v1` produces court-ready detached packages: this Passport-controlled key signed this canonical content under a NEAR-anchored live challenge. Offline-first verify (plugin, `npx @rodit/verify-signature`, or https://verify.identyclaw.com/#filesign). Thin public helpers `GET /api/filesign/api-pubkey`, `POST /api/filesign/check-hmac`, and `GET /api/publickey/rodit_token` (Passport key at `block_id` or current) support issuance checks only — full one-call server file verify is a non-goal (client-side by design). Holanonce may return optional `blockHash` / `apiChallenge` when watermark mint is enabled. Claims matrix: `doc:reference:filesign-verification` / https://verify.identyclaw.com/claims.html.\n\n**Errors:** Application and nginx edge failures use `{ error: { code, message, details? }, requestId, timestamp }` (see `components.schemas.ErrorResponse`). Server and upstream failures return stable machine codes with generic `message` text; correlate with `requestId` in structured logs. Clients may send `X-Request-Id` or `X-Correlation-Id`; the edge forwards `X-Request-Id` to the API.\n\n**Access model (OpenAPI security):**\n- **Public:** no `security` (or empty `security: []` on the operation).\n- **Authenticated:** `BearerAuth: []` — valid RODiT JWT via `RoditClient.authenticate` only (no `permissioned_routes` check).\n- **Privileged (authenticated + authorized):** `BearerAuth` **and** `RoditPermissionedRoutes` with a scope equal to the request path. Scopes are the OpenAPI equivalent of keys in Passport metadata `permissioned_routes.entities.methods`; runtime enforcement is `RoditClient.authorize` after authenticate. Missing key → HTTP 403. Do not confuse these path scopes with `METHOD_PERMISSION_MAP` / `x-permission-scopes` (those only validate `+`/`-` claim prefixes for minting/validation).",
     "x-policies": {
       "termsOfService": "/.well-known/terms-of-service",
       "privacyPolicy": "/.well-known/privacy-policy",
@@ -26,7 +26,7 @@
       "url": "https://api.identyclaw.com/docs"
     },
     "x-publicRateLimit": {
-      "comment": "Most public route rate limits are enforced at the nginx edge. The limit key is the direct TCP peer `$remote_addr` (not client-supplied `X-Forwarded-For`). Use `set_real_ip_from` / `real_ip_header` only when a trusted upstream is documented. The Node process sets `trust proxy` to 1 and must only be reachable behind that nginx hop (deploy publishes HTTPS 5443 only). App-level Express fixed-window limits also apply on `POST /api/login` (30/60s per IP), `GET /api/agents` and `GET /api/identity/token/{id}/public` (60/60s per IP each), and `POST /api/identity/verify` / MCP `verify_hola` (shared 30/60s per IP budget). Dedicated nginx zones: `agents_api_limit` and `identity_public_limit` (60r/m burst 30). Short in-process caches cover agents list, getToken, and MCP static JSON-LD contract views.",
+      "comment": "Most public route rate limits are enforced at the nginx edge. The limit key is the direct TCP peer `$remote_addr` (not client-supplied `X-Forwarded-For`). Use `set_real_ip_from` / `real_ip_header` only when a trusted upstream is documented. The Node process sets `trust proxy` to 1 and must only be reachable behind that nginx hop (deploy publishes HTTPS 5443 only). App-level Express fixed-window limits also apply on `POST /api/login` (30/60s per IP), `GET /api/agents` and `GET /api/identity/token/{id}/public` (60/60s per IP each), `POST /api/identity/verify` / MCP `verify_hola` (shared 30/60s per IP budget), `POST /api/filesign/check-hmac` (30/60s per IP), and `GET /api/filesign/api-pubkey` (60/60s per IP), `GET /api/publickey/*` views (60/60s per IP). Dedicated nginx zones: `agents_api_limit` and `identity_public_limit` (60r/m burst 30). Short in-process caches cover agents list, getToken, and MCP static JSON-LD contract views.",
       "rateLimitKey": "$remote_addr",
       "sustainedRequestsPerMinutePerIp": 1101,
       "burstPerIp": 6101,
@@ -1947,6 +1947,11 @@
     "/api/holanonce16ts": {
       "get": {
         "summary": "Get timestamp and nonce for HOLA handshake",
+        "description": "Hybrid holanonce mint for HOLA and file-sign. Always returns `noncetsHex` + `timestamp` for the HOLA line. When `HOLA_NONCE_WATERMARK_SECRET` is set, also returns NEAR tip `blockHash` and HMAC-based `noncetsHex`; optional `apiChallenge` (Ed25519 over UTF-8 `blockHash` + LF + `timestamp`) when `HOLA_NONCE_APICALLENGE_ENABLED` is true. Classic HOLA clients ignore optional fields. Pass `blockHash` on `POST /api/identity/verify` for HMAC dual-run (`HOLA_NONCE_HMAC_VERIFY_MODE`).",
+        "tags": [
+          "Authentication",
+          "FileSign"
+        ],
         "security": [
           {
             "BearerAuth": []
@@ -1954,7 +1959,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Returns a timestamp and nonce hex that can be directly concatenated into HOLA handshake messages.",
+            "description": "Returns a timestamp and nonce hex that can be directly concatenated into HOLA handshake messages; optional watermark fields for file-sign / dual-run verify.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1962,7 +1967,7 @@
                   "properties": {
                     "noncetsHex": {
                       "type": "string",
-                      "description": "32 uppercase hex characters (16 bytes) for the nonce component of HOLA handshake. When watermark mint is enabled this is HMAC-SHA256(K_api, blockHash || timestamp) truncated to 16 bytes (uppercase hex); otherwise randomBytes(16) hex. Use verbatim in HOLA lines. HOLA verify does not yet require HMAC re-derive."
+                      "description": "32 uppercase hex characters (16 bytes) for the nonce component of HOLA handshake. When watermark mint is enabled this is HMAC-SHA256(K_api, blockHash || timestamp) truncated to 16 bytes (uppercase hex); otherwise randomBytes(16) hex. Use verbatim in HOLA lines. When clients pass the matching blockHash to POST /api/identity/verify, HOLA_NONCE_HMAC_VERIFY_MODE=dual|require enables HMAC re-derive (dual warns; require fails verified)."
                     },
                     "timestamp": {
                       "type": "string",
@@ -1983,7 +1988,7 @@
                     },
                     "blockHash": {
                       "type": "string",
-                      "description": "Optional. NEAR tip latest_block_hash (base58) used as HMAC / apiChallenge input when watermark mint is enabled. Not part of the classic HOLA line; carry for file-sign / future verify. Omitted in legacy randomBytes mode."
+                      "description": "Optional. NEAR tip latest_block_hash (base58) used as HMAC / apiChallenge input when watermark mint is enabled. Not part of the classic HOLA line; carry for file-sign packages and optional HOLA dual-run HMAC verify. Omitted in legacy randomBytes mode."
                     },
                     "apiChallenge": {
                       "type": "string",
@@ -2897,7 +2902,7 @@
     "/api/identity/verify": {
       "post": {
         "summary": "Verify a peer's HOLA using Ed25519 and a Morse-compatible canonical message",
-        "description": "Optional non-fatal warnings. Code: RECIPIENT_MISMATCH (authenticated caller is not the HOLA recipient). Does not alone flip verified. Non-primary Passport is a hard failure (`not_account_primary_passport`).",
+        "description": "Optional non-fatal warnings include RECIPIENT_MISMATCH (authenticated caller is not the HOLA recipient) and watermark dual-run codes such as WATERMARK_HMAC_MISMATCH / WATERMARK_HMAC_UNAVAILABLE / WATERMARK_BLOCKHASH_OMITTED when mode is dual. Warnings do not alone flip verified unless mode is require. Non-primary Passport is a hard failure (`not_account_primary_passport`). Optional body.blockHash (or constraints.blockHash) enables HMAC watermark dual-run when HOLA_NONCE_HMAC_VERIFY_MODE is dual|require.",
         "security": [
           {},
           {
@@ -2923,6 +2928,10 @@
                       "maxAgeMs": {
                         "type": "integer",
                         "description": "Maximum allowed age in milliseconds for the HOLA. Defaults to 300000 (5 minutes). Anonymous callers are capped at 300000; authenticated JWT sessions may request up to 86400000 (24 hours). The applied window is returned as `maxAgeMs` in the response body."
+                      },
+                      "blockHash": {
+                        "type": "string",
+                        "description": "Optional alias for top-level body.blockHash — NEAR tip from holanonce for HMAC watermark dual-run."
                       }
                     }
                   },
@@ -2935,6 +2944,10 @@
                   "includeProfile": {
                     "type": "boolean",
                     "description": "When true, include a sanitized public passport profile for peerTokenId."
+                  },
+                  "blockHash": {
+                    "type": "string",
+                    "description": "Optional NEAR tip blockHash from holanonce; enables HMAC watermark check (dual-run by default)."
                   }
                 },
                 "required": [
@@ -3155,16 +3168,6 @@
               }
             }
           },
-          "429": {
-            "description": "Too Many Requests — app-level per-IP verify limit (30 requests / 60 seconds) or nginx edge public limit. Includes `Retry-After` when returned by the Express limiter.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
           "400": {
             "description": "Fail-closed HOLA validation failure: payload envelope, transport-shape lint, invalid format, bad checksum, invalid nonce hex, or invalid constraints. Returns error.details.stage and error.details.reasonCode (aligned with /api/testhola for format/checksum). Timestamp-only faults after parsing may use HOLA_TIMESTAMP_INVALID.",
             "content": {
@@ -3245,6 +3248,16 @@
           },
           "415": {
             "description": "UnsupportedMediaType - Content-Type must be application/json.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests — app-level per-IP verify limit (30 requests / 60 seconds) or nginx edge public limit. Includes `Retry-After` when returned by the Express limiter.",
             "content": {
               "application/json": {
                 "schema": {
@@ -7094,6 +7107,517 @@
             }
           }
         }
+      }
+    },
+    "/api/filesign/api-pubkey": {
+      "get": {
+        "summary": "API Passport public key for offline apiChallenge verify",
+        "description": "Returns the API Passport tokenId and Ed25519 public key (base64url raw 32 bytes) used to mint optional holanonce apiChallenge. Clients use this for verify-without-API. Not an X.509 certificate; does not verify file signatures.",
+        "tags": [
+          "FileSign"
+        ],
+        "security": [
+          {}
+        ],
+        "responses": {
+          "200": {
+            "description": "API Passport pubkey",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "tokenId": {
+                      "type": "string"
+                    },
+                    "publicKey": {
+                      "type": "string"
+                    },
+                    "keyEncoding": {
+                      "type": "string"
+                    },
+                    "usage": {
+                      "type": "string"
+                    },
+                    "requestId": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "tokenId",
+                    "publicKey",
+                    "requestId"
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited (60 requests / 60s per IP)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "API Passport signing material unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "get_api_filesign_api_pubkey",
+        "x-access-level": "public"
+      }
+    },
+    "/api/filesign/check-hmac": {
+      "post": {
+        "summary": "Re-derive holanonce HMAC watermark (issuance only)",
+        "description": "Compares noncetsHex to HMAC-SHA256(K_api, blockHash || timestamp)[0:16]. Does NOT verify agentSig, content hash, or Passport identity. Prefer offline apiChallenge when present. Fail closed with 503 if watermark secret unset.",
+        "tags": [
+          "FileSign"
+        ],
+        "security": [
+          {}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "blockHash",
+                  "timestamp",
+                  "noncetsHex"
+                ],
+                "properties": {
+                  "blockHash": {
+                    "type": "string"
+                  },
+                  "timestamp": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "noncetsHex": {
+                    "type": "string",
+                    "description": "32 uppercase hex"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "HMAC comparison result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "checked": {
+                      "type": "boolean"
+                    },
+                    "layer": {
+                      "type": "string"
+                    },
+                    "algorithm": {
+                      "type": "string"
+                    },
+                    "reason": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "note": {
+                      "type": "string"
+                    },
+                    "requestId": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Watermark secret unset",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "post_api_filesign_check_hmac",
+        "x-access-level": "public"
+      }
+    },
+    "/api/publickey/rodit_token": {
+      "get": {
+        "summary": "Passport public key at finality or block_id",
+        "description": "Public lookup (no JWT). NEAR-like query params: `token_id` plus optional `block_id` (height or hash) or `finality` (default final).\n\n- Omit `block_id`: live current owner/key via NEAR RPC.\n- `block_id` within the publickey cache: owner/key at that height from mint/`rodit_transfer`/`recover_token` events; response includes proof pointers (`txHash`, `blockHeight`, `blockHash`).\n- `block_id` after last cache refresh (or empty cache): returns **current** on-chain key (`source: near-rpc`, `cacheMiss: after_last_refresh`).\n\nSame endpoint for current and historic — transparent for verifiers. See `doc:reference:filesign-verification`.",
+        "tags": [
+          "Public",
+          "File-sign"
+        ],
+        "security": [],
+        "parameters": [
+          {
+            "name": "token_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z]{12}$"
+            },
+            "description": "12-letter Passport id"
+          },
+          {
+            "name": "block_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "oneOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "string"
+                }
+              ]
+            },
+            "description": "NEAR block height or block hash. Historic key when cached; after last refresh → current."
+          },
+          {
+            "name": "finality",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "final",
+                "optimistic"
+              ],
+              "default": "final"
+            },
+            "description": "Used when block_id is omitted (current key)."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Owner / public key binding",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "token_id",
+                    "owner_id",
+                    "requestId"
+                  ],
+                  "properties": {
+                    "token_id": {
+                      "type": "string"
+                    },
+                    "owner_id": {
+                      "type": "string",
+                      "description": "NEAR implicit account (64-hex) controlling the Passport"
+                    },
+                    "publicKey": {
+                      "type": "string",
+                      "nullable": true,
+                      "description": "Ed25519 raw pubkey base64url when owner_id is 64-hex"
+                    },
+                    "keyEncoding": {
+                      "type": "string",
+                      "nullable": true,
+                      "enum": [
+                        "ed25519-raw-base64url",
+                        null
+                      ]
+                    },
+                    "source": {
+                      "type": "string",
+                      "enum": [
+                        "near-rpc",
+                        "identyclaw-sqlite"
+                      ]
+                    },
+                    "finality": {
+                      "type": "string"
+                    },
+                    "event": {
+                      "type": "string",
+                      "description": "mint/transfer/recover event name when from cache"
+                    },
+                    "txHash": {
+                      "type": "string"
+                    },
+                    "eventIndex": {
+                      "type": "integer"
+                    },
+                    "blockHeight": {
+                      "type": "integer"
+                    },
+                    "blockHash": {
+                      "type": "string"
+                    },
+                    "blockTimestampMs": {
+                      "type": "integer"
+                    },
+                    "from_owner_id": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "indexedFinalHeight": {
+                      "type": "integer"
+                    },
+                    "requestedHeight": {
+                      "type": "integer"
+                    },
+                    "cacheMiss": {
+                      "type": "string",
+                      "description": "e.g. after_last_refresh when falling back to current"
+                    },
+                    "note": {
+                      "type": "string"
+                    },
+                    "requestParams": {
+                      "type": "object"
+                    },
+                    "requestId": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid token_id / finality",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Token or binding not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Block lookup failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "get_api_publickey_rodit_token",
+        "x-access-level": "public"
+      }
+    },
+    "/api/publickey/rodit_key_timeline": {
+      "get": {
+        "summary": "Passport key timeline (mint / transfer / recover)",
+        "description": "Public ordered event list with proof pointers. Query params mirror list-style NEAR views: `token_id`, `from_index`, `limit`.",
+        "tags": [
+          "Public",
+          "File-sign"
+        ],
+        "security": [],
+        "parameters": [
+          {
+            "name": "token_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z]{12}$"
+            }
+          },
+          {
+            "name": "from_index",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Timeline page",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "token_id": {
+                      "type": "string"
+                    },
+                    "from_index": {
+                      "type": "integer"
+                    },
+                    "limit": {
+                      "type": "integer"
+                    },
+                    "total": {
+                      "type": "integer"
+                    },
+                    "indexedFinalHeight": {
+                      "type": "integer"
+                    },
+                    "events": {
+                      "type": "array",
+                      "items": {
+                        "type": "object"
+                      }
+                    },
+                    "requestId": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid token_id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "get_api_publickey_rodit_key_timeline",
+        "x-access-level": "public"
+      }
+    },
+    "/api/publickey/status": {
+      "get": {
+        "summary": "Publickey cache ingest / refresh status",
+        "description": "Cursor and last refresh outcome for the Passport publickey cache (NearBlocks Option A ingest; RPC reads use existing NEAR_RPC_URL).",
+        "tags": [
+          "Public",
+          "File-sign"
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ingest": {
+                      "type": "object"
+                    },
+                    "refresh": {
+                      "type": "object"
+                    },
+                    "requestId": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "get_api_publickey_status",
+        "x-access-level": "public"
       }
     }
   }

@@ -12,7 +12,10 @@ const {
   performanceService: perfServiceTests,
   RoditClient,
   roditManager,
-} = require("../../sdk");
+  api_fetchpublickeybytes,
+} = require("@rodit/rodit-auth-be");
+// Helpers not yet on the @rodit/rodit-auth-be public barrel.
+const roditAuthCompat = require("../utils/rodit-auth-compat");
 const { extractApiErrorInfo } = require("./test-utils");
 
 module.exports = {
@@ -59,10 +62,10 @@ module.exports = {
   },
 
   testSdkSurfaceExportsPresenceAndTypes: async () => {
-    const sdk = require("../../sdk");
+    const sdk = require("@rodit/rodit-auth-be");
 
     assert.strictEqual(typeof sdk.authenticate_apicall, "function");
-    assert.strictEqual(typeof sdk.authenticate_webhook, "function");
+    assert.strictEqual(typeof roditAuthCompat.authenticate_webhook, "function");
     assert.strictEqual(typeof sdk.validatepermissions, "function");
     assert.strictEqual(typeof sdk.logout_client, "function");
     assert.strictEqual(typeof sdk.login_client_withnep413, "function");
@@ -74,9 +77,11 @@ module.exports = {
     assert.strictEqual(typeof sdk.isNonEmptyUrlClaim, "function");
     assert.strictEqual(typeof sdk.isFederatedRoditLogin, "function");
     assert.strictEqual(typeof sdk.validateFederatedLoginTarget, "function");
-    assert.strictEqual(typeof sdk.parseRoditJwtDurationSeconds, "function");
-    assert.strictEqual(typeof sdk.resolveSessionExpirationUnix, "function");
-    assert.strictEqual(typeof sdk.resolveCredentialExpirationUnix, "function");
+    assert.strictEqual(typeof roditAuthCompat.parseRoditJwtDurationSeconds, "function");
+    assert.strictEqual(typeof roditAuthCompat.resolveSessionExpirationUnix, "function");
+    assert.strictEqual(typeof roditAuthCompat.resolveCredentialExpirationUnix, "function");
+    assert.strictEqual(typeof sdk.api_fetchpublickeybytes, "function");
+    assert.strictEqual(typeof api_fetchpublickeybytes, "function");
 
     assert.ok(sdk.sessionManager);
     assert.ok(sdk.blockchainService);
@@ -84,9 +89,9 @@ module.exports = {
     assert.ok(sdk.roditManager);
 
     assert.ok(sdk.webhookHandler && typeof sdk.webhookHandler === "object");
-    assert.strictEqual(typeof sdk.createWebhookHandler, "function");
-    assert.strictEqual(typeof sdk.processWebhookEvent, "function");
-    assert.ok(sdk.WebhookEventHandlerFactory);
+    assert.strictEqual(typeof sdk.webhookHandler.createWebhookHandler, "function");
+    assert.strictEqual(typeof sdk.webhookHandler.processWebhookEvent, "function");
+    assert.ok(sdk.webhookHandler.WebhookEventHandlerFactory);
 
     assert.strictEqual(typeof sdk.versioningMiddleware, "function");
     assert.ok(sdk.versionManager);
@@ -110,7 +115,7 @@ module.exports = {
   },
 
   testSdkSurfaceLoggerFacadeShape: async () => {
-    const sdk = require("../../sdk");
+    const sdk = require("@rodit/rodit-auth-be");
     const lg = sdk.logger;
 
     ["error", "warn", "info", "debug"].forEach((m) => {
@@ -127,11 +132,14 @@ module.exports = {
   },
 
   testSdkSurfaceSingletonsMatchDeepImports: async () => {
-    // Intentional deep require: SDK-maintainer probe that public barrel
-    // singletons are the same module instances as internal paths.
-    const sdk = require("../../sdk");
-    const deepState = require("../../sdk/lib/blockchain/statemanager");
-    const deepRodit = require("../../sdk/lib/auth/roditmanager");
+    // Intentional deep require via package root: public barrel singletons
+    // must match internal module instances (package `exports` blocks bare
+    // `@rodit/rodit-auth-be/lib/...` from outside).
+    const { createRequire } = require("module");
+    const sdk = require("@rodit/rodit-auth-be");
+    const packageRequire = createRequire(require.resolve("@rodit/rodit-auth-be"));
+    const deepState = packageRequire("./lib/blockchain/statemanager");
+    const deepRodit = packageRequire("./lib/auth/roditmanager");
 
     assert.strictEqual(sdk.stateManager, deepState);
     assert.strictEqual(sdk.roditManager, deepRodit);
@@ -218,7 +226,7 @@ module.exports = {
       isNonEmptyUrlClaim,
       isFederatedRoditLogin,
       validateFederatedLoginTarget,
-    } = require("../../sdk");
+    } = require("@rodit/rodit-auth-be");
 
     assert.strictEqual(
       normalizeUrlWithoutPort("https://slc.discernible.io:8443"),

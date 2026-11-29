@@ -1,7 +1,7 @@
 // test-utils.js
 const { ulid } = require("ulid");
 // Import SDK components using the new interface
-const { logger, RoditClient } = require('../../sdk');
+const { logger, RoditClient } = require("@rodit/rodit-auth-be");
 
 /** Aggregate counter key — test-rodit-constitution.md terminology. */
 const NOT_PASSED = "not-passed";

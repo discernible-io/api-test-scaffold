@@ -6,7 +6,7 @@
 "use strict";
 
 const { ulid } = require("ulid");
-const { logger, config } = require("../../sdk");
+const { logger, config } = require("@rodit/rodit-auth-be");
 const {
   captureTestData,
   getRoditClientForTest,

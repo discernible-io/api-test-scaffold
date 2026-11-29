@@ -8,7 +8,7 @@
  * Enabled on development only; not part of the main production gate.
  */
 
-const { logger } = require("../../sdk");
+const { logger } = require("@rodit/rodit-auth-be");
 const {
   captureTestData,
   fetchWithTimeout,

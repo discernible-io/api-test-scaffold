@@ -28,7 +28,7 @@ Do not ask preliminary questions before log analysis. Diagnose from logs first.
 
 ## SDK-First Policy (With Explicit Exceptions)
 
-Use `/sdk` facilities whenever possible, especially for valid JWT flows that should match real RODiT client behavior.
+Use `@rodit/rodit-auth-be` facilities whenever possible, especially for valid JWT flows that should match real RODiT client behavior.
 
 For authenticated normal-client calls:
 - Use SDK-authorized `client.request()` patterns.
@@ -67,7 +67,7 @@ Use real cryptographic signatures (Ed25519, etc.) generated via SDK-compatible k
 
 Do not use fake or placeholder signatures. Signature tests must use real signatures to validate legitimate behavior.
 
-For key-pair handling patterns, consult `/sdk` implementations.
+For key-pair handling patterns, consult `@rodit/rodit-auth-be` implementations.
 
 ## Findings-First Reporting
 
