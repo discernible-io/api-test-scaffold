@@ -89,7 +89,6 @@ Deploy wiring lives in [`.github/workflows/deploy.yml`](.github/workflows/deploy
 | Document | Summary |
 | --- | --- |
 | [`TODO.md`](TODO.md) | Prioritized security and compliance backlog from static review against external standards |
-| [`src/utils/rodit-auth-compat.js`](src/utils/rodit-auth-compat.js) | Temporary helpers for symbols not yet on the `@rodit/rodit-auth-be` public barrel |
 | [`docs/RODIT-AUTH-BE-PUBLIC-EXPORTS-SPEC.md`](docs/RODIT-AUTH-BE-PUBLIC-EXPORTS-SPEC.md) | Spec for SDK maintainers: restore missing public barrel exports |
 | [`api-docs/testhola-past-run-teaching-snapshot.md`](api-docs/testhola-past-run-teaching-snapshot.md) | Teaching snapshot from a past Hola test run |
 | [`docs/TRANSFER-TEST-REPORT.md`](docs/TRANSFER-TEST-REPORT.md) | Dated C4 ownership-transfer run: explorer txs + old-login FAIL / new-login PASS pairing |

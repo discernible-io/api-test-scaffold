@@ -10,7 +10,6 @@ const SYNTAX_CHECK_FILES = [
   "src/test-system.js",
   "src/test-modules/test-utils.js",
   "src/test-modules/client-fault-resilience.js",
-  "src/utils/rodit-auth-compat.js",
 ];
 
 function syntaxCheck() {

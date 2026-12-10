@@ -339,6 +339,22 @@ async function handleIncomingWebhook(req, res) {
   };
 
   try {
+    // Test-only delivery-failure simulation (api-test-scaffold harness hook):
+    // when webhookTestMode.respond is set to an integer HTTP status, the listener
+    // answers non-2xx without processing the event. This lets webhook tests
+    // exercise the target API's WEBHOOK_PEER_HTTP_ERROR / peerStatus reporting
+    // end-to-end without changing the Passport webhook_url registration.
+    const webhookTestMode = app.locals.webhookTestMode;
+    if (webhookTestMode && Number.isInteger(webhookTestMode.respond)) {
+      return res.status(webhookTestMode.respond).json({
+        error: {
+          code: "WEBHOOK_TEST_MODE_REJECTION",
+          message: `Harness webhook test mode responded ${webhookTestMode.respond}`,
+        },
+        requestId,
+      });
+    }
+
     // Process the webhook event using the SDK
     const event = webhookHandler.processWebhookEvent(req, logContext);
 

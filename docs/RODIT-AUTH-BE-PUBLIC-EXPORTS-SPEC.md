@@ -6,6 +6,8 @@
 **Date:** 2026-11-29  
 **Priority:** P1 for Must; P2 for Should; P3 for Nice-to-have  
 
+> **✅ RESOLVED 2026-12-10** — all Must and P2 items below landed in `@rodit/rodit-auth-be@10.1.4`. Downstream follow-through complete in api-test-scaffold: `src/utils/rodit-auth-compat.js` deleted and consumers import the helpers from the public barrel directly. Retained as historical reference for SDK maintainers.
+
 ---
 
 ## 1. Summary
@@ -203,14 +205,14 @@ module.exports = {
 
 ## 7. Acceptance criteria
 
-- [ ] `require("@rodit/rodit-auth-be").authenticate_webhook` is a function (no `createRequire`).
-- [ ] `parseRoditJwtDurationSeconds`, `resolveSessionExpirationUnix`, `resolveCredentialExpirationUnix` are top-level functions.
-- [ ] Declared in `index.d.ts` with usable types.
+- [x] `require("@rodit/rodit-auth-be").authenticate_webhook` is a function (no `createRequire`). — verified in 10.1.4
+- [x] `parseRoditJwtDurationSeconds`, `resolveSessionExpirationUnix`, `resolveCredentialExpirationUnix` are top-level functions. — verified in 10.1.4
+- [x] Declared in `index.d.ts` with usable types. — verified in 10.1.4
 - [ ] Existing unit tests in rodit-auth-be still pass; add a small smoke test that the four Must exports are `typeof === "function"`.
 - [ ] CHANGELOG entry for the release.
-- [ ] (P2) Top-level `createWebhookHandler` / `processWebhookEvent` / `WebhookEventHandlerFactory` present or explicitly documented as `webhookHandler`-only with no plan to dual-export.
+- [x] (P2) Top-level `createWebhookHandler` / `processWebhookEvent` / `WebhookEventHandlerFactory` present or explicitly documented as `webhookHandler`-only with no plan to dual-export. — `createWebhookHandler` / `WebhookEventHandlerFactory` are top-level in 10.1.4
 
-**Downstream success (api-test-scaffold):** delete `src/utils/rodit-auth-compat.js` and import the four helpers from `@rodit/rodit-auth-be` directly.
+**Downstream success (api-test-scaffold):** delete `src/utils/rodit-auth-compat.js` and import the four helpers from `@rodit/rodit-auth-be` directly. **Done 2026-12-10.**
 
 ---
 
@@ -227,9 +229,9 @@ module.exports = {
 
 | Item | Location |
 | --- | --- |
-| Current package | `@rodit/rodit-auth-be@10.1.0` |
+| Current package | `@rodit/rodit-auth-be@10.1.4` (resolved 2026-12-10; was 10.1.0 at time of writing) |
 | Internal implementations | `lib/auth/authentication.js`, `lib/auth/tokenservice.js` |
-| Consumer workaround | api-test-scaffold `src/utils/rodit-auth-compat.js` |
+| Consumer workaround | ~~api-test-scaffold `src/utils/rodit-auth-compat.js`~~ removed 2026-12-10 |
 | Consumer call sites | `src/test-modules/webhooks.js`, `src/test-modules/session-lifetime.js` |
 | Precedent dual-export | `extractWebhookSignerKey`, `extractWebhookSessionId` already top-level + on `webhookHandler` |
 

@@ -124,6 +124,23 @@ Rules for exceptional tests:
 
 When swagger and exceptional-test behavior diverge, do not silently downgrade assertions; update this constitution and keep the intended assertion level explicit.
 
+### Webhook delivery-report tests (2026-12-10)
+
+The `/api/testhola` 200 response carries an additive `webhookDelivery` report (per-endpoint `endpoint`/`delivered` plus failure classifiers `code` / `causeCode` / `peerStatus`, API on `@rodit/rodit-auth-be` 10.1.3+). With this contract in swagger, webhook delivery is **required, not diagnostic**: the earlier "diagnostic-only" downgrade posture no longer applies to the tests below.
+
+| Test | Assertion level |
+| --- | --- |
+| `testWebhookDeliveryReportContract` | **Hard** — 200 must carry `webhookDelivery` with required `enabled`; shape per swagger. Absent report → `not-passed`. |
+| `testWebhookDeliveryReceiptReconciliation` | **Hard** — `delivered: true` must correspond to a listener receipt at that endpoint; report/receipt contradictions → `not-passed`. |
+| `testWebhookPeerHttpErrorClassification` | **Hard** — with the listener scripted to answer 500, non-delivered outcomes must carry `peerStatus: 500`. `code` must be `WEBHOOK_PEER_HTTP_ERROR` or `WEBHOOK_SEND_ERROR` + `causeCode: WEBHOOK_PEER_HTTP_ERROR` (observed mapping recorded as a finding). |
+| `testWebhookPathfulUrlUsedAsIs` | **Hard** — reception paths must match the registered Passport `webhook_url` join rule (pathful → as-is, path-less → endpoint appended); doubled paths → `not-passed`. |
+| `testWebhookValidationFailedEventEmitted` | **Hard** when the API reports `enabled: true`; otherwise `skipped` with the reason recorded. |
+| `testWebhookTestEnabledGateCoherence` | **Hard** — `enabled: false` must mean zero testhola receipts; `enabled: true` requires outcomes or a reason. Flag-off runs record a finding that primary webhook behavior was not exercisable. |
+
+**Listener fault injection (`webhookTestMode`):** `src/app.js` honors `app.locals.webhookTestMode = { respond: <status> }` by answering that status after real webhook authentication middleware and without recording a receipt. The outbound path is unmocked — the API really sends a signed webhook over TLS to the real listener; only the listener's response status is scripted, mirroring a real peer outage. Clear the mode in a `finally` block.
+
+**Calibration and skips:** tests that cannot evaluate their subject (report absent — finding owned by `testWebhookDeliveryReportContract`; `enabled: false`; no outcomes) return `passed: true` with `skipped: true` and a `reason`, so a single root cause produces one `not-passed`, not one per dependent test.
+
 ## Reporting API Bugs
 
 When a `not-passed` test is caused by API implementation (not test logic), document it using:

@@ -3,7 +3,7 @@
   "info": {
     "title": "IdClawPassport API",
     "version": "1.1.11",
-    "description": "API for AI agent identities with IdentyClaw Passports on NEAR — verify peers, prove identity, and sign detached evidence (facial token_id encoding included). Canonical OpenAPI document: `GET /openapi.json`.\n\n**File-sign:** Passport-native `identyclaw.filesign.v1` produces court-ready detached packages: this Passport-controlled key signed this canonical content under a NEAR-anchored live challenge. Offline-first verify (plugin, `npx @rodit/verify-signature`, or https://verify.identyclaw.com/#filesign). Thin public helpers `GET /api/filesign/api-pubkey`, `POST /api/filesign/check-hmac`, and `GET /api/publickey/rodit_token` (Passport key at `block_id` or current) support issuance checks only — full one-call server file verify is a non-goal (client-side by design). Holanonce may return optional `blockHash` / `apiChallenge` when watermark mint is enabled. Claims matrix: `doc:reference:filesign-verification` / https://verify.identyclaw.com/claims.html.\n\n**Errors:** Application and nginx edge failures use `{ error: { code, message, details? }, requestId, timestamp }` (see `components.schemas.ErrorResponse`). Server and upstream failures return stable machine codes with generic `message` text; correlate with `requestId` in structured logs. Clients may send `X-Request-Id` or `X-Correlation-Id`; the edge forwards `X-Request-Id` to the API.\n\n**Access model (OpenAPI security):**\n- **Public:** no `security` (or empty `security: []` on the operation).\n- **Authenticated:** `BearerAuth: []` — valid RODiT JWT via `RoditClient.authenticate` only (no `permissioned_routes` check).\n- **Privileged (authenticated + authorized):** `BearerAuth` **and** `RoditPermissionedRoutes` with a scope equal to the request path. Scopes are the OpenAPI equivalent of keys in Passport metadata `permissioned_routes.entities.methods`; runtime enforcement is `RoditClient.authorize` after authenticate. Missing key → HTTP 403. Do not confuse these path scopes with `METHOD_PERMISSION_MAP` / `x-permission-scopes` (those only validate `+`/`-` claim prefixes for minting/validation).",
+    "description": "API for AI agent identities with IdentyClaw Passports on NEAR — verify peers, prove identity, and sign detached evidence (facial token_id encoding included). Canonical OpenAPI document: `GET /openapi.json`.\n\n**File-sign:** Passport-native `identyclaw.filesign.v1` produces court-ready detached packages: this Passport-controlled key signed this canonical content under a NEAR-anchored live challenge. Offline-first verify (plugin, `npx @rodit/verify-signature`, or https://verify.identyclaw.com/#filesign). Thin public helpers `GET /api/filesign/api-pubkey`, `POST /api/filesign/check-hmac`, and `GET /api/publickey/rodit_token` (Passport key at `block_id` or current) support issuance checks only — full one-call server file verify is a non-goal (client-side by design). Holanonce `timestamp` is a 2-of-3 quorum (NTP×2 + NEAR tip); optional `blockHash` / `apiChallenge` / `quorum` when watermark mint is enabled. Authenticated `POST /api/filesign/sign-hash` adds optional `apiHashChallenge` for WITNESS envelopes (`claim.type=witness`). Claims matrix: `doc:reference:filesign-verification` / https://verify.identyclaw.com/claims.html.\n\n**Errors:** Application and nginx edge failures use `{ error: { code, message, details? }, requestId, timestamp }` (see `components.schemas.ErrorResponse`). Server and upstream failures return stable machine codes with generic `message` text; correlate with `requestId` in structured logs. Clients may send `X-Request-Id` or `X-Correlation-Id`; the edge forwards `X-Request-Id` to the API.\n\n**Access model (OpenAPI security):**\n- **Public:** no `security` (or empty `security: []` on the operation).\n- **Authenticated:** `BearerAuth: []` — valid RODiT JWT via `RoditClient.authenticate` only (no `permissioned_routes` check).\n- **Privileged (authenticated + authorized):** `BearerAuth` **and** `RoditPermissionedRoutes` with a scope equal to the request path. Scopes are the OpenAPI equivalent of keys in Passport metadata `permissioned_routes.entities.methods`; runtime enforcement is `RoditClient.authorize` after authenticate. Missing key → HTTP 403. Do not confuse these path scopes with `METHOD_PERMISSION_MAP` / `x-permission-scopes` (those only validate `+`/`-` claim prefixes for minting/validation).",
     "x-policies": {
       "termsOfService": "/.well-known/terms-of-service",
       "privacyPolicy": "/.well-known/privacy-policy",
@@ -407,10 +407,11 @@
           },
           "reason": {
             "type": "string",
-            "description": "match, planned (filename ≠ digest while digest basenames are not yet enforced), no_avatar_url, token_missing, invalid_url, missing_filename, unsupported_scheme, blocked_target, dns_failed, redirect_unsupported, http_error, empty_body, too_large, timeout, or fetch_failed.",
+            "description": "match, planned (filename ≠ digest while digest basenames are not yet enforced), mismatch (legacy alias for non-match), no_avatar_url, token_missing, invalid_url, missing_filename, unsupported_scheme, blocked_target, dns_failed, redirect_unsupported, http_error, empty_body, too_large, timeout, or fetch_failed.",
             "enum": [
               "match",
               "planned",
+              "mismatch",
               "no_avatar_url",
               "token_missing",
               "invalid_url",
@@ -1464,7 +1465,7 @@
     "/.well-known/mcp": {
       "get": {
         "summary": "MCP discovery metadata",
-        "description": "Returns canonical MCP discovery metadata including `protocolVersion` / `supportedProtocolVersions`, transport endpoint (`/mcp`), `agentGuide` and `docs.skills` for fetching public/references/skills.md (`doc:skills`; deprecated alias `skills:skills` still resolves for one cycle), REST resource paths (`/api/mcp/resources`, `/api/mcp/resource/{uri}`), MCP tools (`verify_hola`, `resolve_passport`, `list_resources`, `get_resource`), `llmsTxt` (`/llms.txt`), JSON alias `/.well-known/mcp.json`, and `httpAccessForAgents` for curl/shell agents (do not probe GET `/mcp` without an MCP client). Verify first; mint second.",
+        "description": "Returns canonical MCP discovery metadata including `protocolVersion` / `supportedProtocolVersions`, transport endpoint (`/mcp`), `agentGuide` and `docs.skills` for fetching public/references/skills.md (`doc:skills`; deprecated alias `skills:skills` still resolves for one cycle), REST resource paths (`/api/mcp/resources`, `/api/mcp/resource/{uri}`), MCP tools (`verify_hola`, `resolve_passport`, `list_resources`, `get_resource`), `llmsTxt` (`/llms.txt`), JSON alias `/.well-known/mcp.json`, and `httpAccessForAgents` for curl/shell agents (do not probe GET `/mcp` without an MCP client). Note: MCP `verify_hola` currently exposes hola/expectedRecipient/includeProfile/maxAgeMs and does not accept `blockHash`; watermark HMAC re-derive is therefore intentionally not triggered from this tool surface. Verify first; mint second; sign third.",
         "tags": [
           "Discovery"
         ],
@@ -1947,7 +1948,7 @@
     "/api/holanonce16ts": {
       "get": {
         "summary": "Get timestamp and nonce for HOLA handshake",
-        "description": "Hybrid holanonce mint for HOLA and file-sign. Always returns `noncetsHex` + `timestamp` for the HOLA line. When `HOLA_NONCE_WATERMARK_SECRET` is set, also returns NEAR tip `blockHash` and HMAC-based `noncetsHex`; optional `apiChallenge` (Ed25519 over UTF-8 `blockHash` + LF + `timestamp`) when `HOLA_NONCE_APICALLENGE_ENABLED` is true. Classic HOLA clients ignore optional fields. Pass `blockHash` on `POST /api/identity/verify` for HMAC dual-run (`HOLA_NONCE_HMAC_VERIFY_MODE`).",
+        "description": "Hybrid holanonce mint for HOLA and file-sign. `timestamp` is a **2-of-3 time quorum** median of NTP A, NTP B, and NEAR tip header time (fail closed 503 if unavailable/disagree). Always returns `noncetsHex` + `timestamp` for the HOLA line; additive `quorum` / `likely_time_difference_ms`. When `HOLA_NONCE_WATERMARK_SECRET` is set, also returns NEAR tip `blockHash` and HMAC-based `noncetsHex`; optional `apiChallenge` (Ed25519 over UTF-8 `blockHash` + LF + `timestamp`) when `HOLA_NONCE_APICALLENGE_ENABLED` is true. Classic HOLA clients ignore optional fields. Pass `blockHash` on `POST /api/identity/verify` for HMAC dual-run (`HOLA_NONCE_HMAC_VERIFY_MODE`).",
         "tags": [
           "Authentication",
           "FileSign"
@@ -1972,7 +1973,23 @@
                     "timestamp": {
                       "type": "string",
                       "format": "date-time",
-                      "description": "Actual request ISO-8601 timestamp when the nonce was generated (agent embeds this in the HOLA line)."
+                      "description": "ISO-8601 time from 2-of-3 quorum (NTP×2 + NEAR tip); accurate to ±TIME_QUORUM_SKEW_MS (default ±2 s) — verifiers must tolerate that future margin. Agent embeds this in the HOLA line / filesign envelope."
+                    },
+                    "quorum": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "Source ids that formed timestamp (subset of ntp_a, ntp_b, near)."
+                    },
+                    "likely_time_difference_ms": {
+                      "type": "integer",
+                      "description": "Diameter of quorum times in milliseconds."
+                    },
+                    "blockTime": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "Optional NEAR tip header time when RPC succeeded."
                     },
                     "length": {
                       "type": "integer",
@@ -2902,7 +2919,7 @@
     "/api/identity/verify": {
       "post": {
         "summary": "Verify a peer's HOLA using Ed25519 and a Morse-compatible canonical message",
-        "description": "Optional non-fatal warnings include RECIPIENT_MISMATCH (authenticated caller is not the HOLA recipient) and watermark dual-run codes such as WATERMARK_HMAC_MISMATCH / WATERMARK_HMAC_UNAVAILABLE / WATERMARK_BLOCKHASH_OMITTED when mode is dual. Warnings do not alone flip verified unless mode is require. Non-primary Passport is a hard failure (`not_account_primary_passport`). Optional body.blockHash (or constraints.blockHash) enables HMAC watermark dual-run when HOLA_NONCE_HMAC_VERIFY_MODE is dual|require.",
+        "description": "Optional non-fatal warnings include RECIPIENT_MISMATCH (authenticated caller is not the HOLA recipient) and watermark dual-run codes such as WATERMARK_HMAC_MISMATCH / WATERMARK_HMAC_UNAVAILABLE / WATERMARK_BLOCKHASH_OMITTED when mode is dual. Warnings do not alone flip verified unless mode is require. Non-primary Passport is a hard failure (`not_account_primary_passport`). Optional body.blockHash (or constraints.blockHash) enables HMAC watermark dual-run when HOLA_NONCE_HMAC_VERIFY_MODE is dual|require. Documented behavior: omitting blockHash skips watermark HMAC re-derive and does not itself fail verification.",
         "security": [
           {},
           {
@@ -2919,7 +2936,7 @@
                   "hola": {
                     "type": "string",
                     "maxLength": 512,
-                    "description": "Request field containing the HOLA handshake line exchanged between AI agents. CASE-INSENSITIVE: The protocol accepts any case (e.g., 'hola', 'HOLA', 'Hola'). For verification, the server canonicalizes the full signed payload to uppercase before Ed25519 and checksum validation. Token IDs are then normalized to lowercase only for blockchain lookup. STANDARD FORMAT: HOLA/<recipient>/<tokenId>/<ISO8601-timestamp>/<noncets-hex>/API.IDENTYCLAW.COM/<base32-ed25519-signature>/<checksum>. SUBAGENT FORMAT (delegated signers): HOLA/<recipient>/<delegateID>/<issuer_tokenId>/<publicKey-base32>/<ISO8601-timestamp>/<noncets-hex>/API.IDENTYCLAW.COM/<base32-ed25519-signature>/<checksum>. Base32 variant is RFC 4648 Base32 with alphabet A-Z2-7; uppercase canonical form is used and '=' padding is optional on input. For standard format, the Ed25519 signature is computed over HOLA/<recipient>/<tokenId>/<ISO8601-timestamp>/<noncets-hex>/API.IDENTYCLAW.COM/. For subagent format, the signature is computed over HOLA/<recipient>/<delegateID>/<issuer_tokenId>/<publicKey-base32>/<ISO8601-timestamp>/<noncets-hex>/API.IDENTYCLAW.COM/. The checksum is a single letter from ABCDEFGHJKMNPQRSTUVWXYZ (23 letters; omits I, L, O). Checksum algorithm: sum UTF-16 code units (JavaScript String semantics; ASCII-only prefixes match byte sums) over HOLA/<recipient>/.../<base32-ed25519-signature>/ including trailing slash (everything before this checksum field), modulo 23, index into that alphabet (NOT MD5/SHA). Recipient defaults to MUNDO if not specified. Note: noncets-hex is 32 uppercase hex characters from /api/holanonce16ts (hex-encoded, uppercase). delegateID is the hashOrDelegateId from /api/isauthorizedsigner (DID, name, or BLAKE3 hash). Maximum length: 512 characters. See /api/isauthorizedsigner for subagent authorization validation.",
+                    "description": "Request field containing the HOLA handshake line exchanged between AI agents. CASE-INSENSITIVE: The protocol accepts any case (e.g., 'hola', 'HOLA', 'Hola'). For verification, the server canonicalizes the full signed payload to uppercase before Ed25519 and checksum validation. Token IDs are then normalized to lowercase only for blockchain lookup. STANDARD FORMAT: HOLA/<recipient>/<tokenId>/<ISO8601-timestamp>/<noncets-hex>/API.IDENTYCLAW.COM/<base32-ed25519-signature>/<checksum>. SUBAGENT FORMAT (delegated signers): HOLA/<recipient>/<delegateID>/<issuer_tokenId>/<publicKey-base32>/<ISO8601-timestamp>/<noncets-hex>/API.IDENTYCLAW.COM/<base32-ed25519-signature>/<checksum>. Base32 variant is RFC 4648 Base32 with alphabet A-Z2-7; uppercase canonical form is used and '=' padding is optional on input. For standard format, the Ed25519 signature is computed over HOLA/<recipient>/<tokenId>/<ISO8601-timestamp>/<noncets-hex>/API.IDENTYCLAW.COM/. For subagent format, the signature is computed over HOLA/<recipient>/<delegateID>/<issuer_tokenId>/<publicKey-base32>/<ISO8601-timestamp>/<noncets-hex>/API.IDENTYCLAW.COM/ and is verified against that embedded subagent public key. Documented behavior: subagent verification proves possession of the delegated key plus issuer/delegate policy checks; it does not require the embedded subagent key to equal the issuer token's current chain controller key. The checksum is a single letter from ABCDEFGHJKMNPQRSTUVWXYZ (23 letters; omits I, L, O). Checksum algorithm: sum UTF-16 code units (JavaScript String semantics; ASCII-only prefixes match byte sums) over HOLA/<recipient>/.../<base32-ed25519-signature>/ including trailing slash (everything before this checksum field), modulo 23, index into that alphabet (NOT MD5/SHA). Recipient defaults to MUNDO if not specified. Note: noncets-hex is 32 uppercase hex characters from /api/holanonce16ts (hex-encoded, uppercase). delegateID is the hashOrDelegateId from /api/isauthorizedsigner (DID, name, or BLAKE3 hash). Maximum length: 512 characters. See /api/isauthorizedsigner for subagent authorization validation.",
                     "example": "HOLA/MUNDO/aaaaaaaaaaaa/2026-04-04T10:10:00Z/4F9A3C7E2D1B9A4C8E7F6A5B4C3D2E1F/API.IDENTYCLAW.COM/N3FZ5KQ8LH2BSM1XY/C"
                   },
                   "constraints": {
@@ -2931,7 +2948,7 @@
                       },
                       "blockHash": {
                         "type": "string",
-                        "description": "Optional alias for top-level body.blockHash — NEAR tip from holanonce for HMAC watermark dual-run."
+                        "description": "Optional alias for top-level body.blockHash — NEAR tip from holanonce for HMAC watermark dual-run. If omitted, watermark HMAC re-derive is skipped by design."
                       }
                     }
                   },
@@ -2947,7 +2964,7 @@
                   },
                   "blockHash": {
                     "type": "string",
-                    "description": "Optional NEAR tip blockHash from holanonce; enables HMAC watermark check (dual-run by default)."
+                    "description": "Optional NEAR tip blockHash from holanonce; enables HMAC watermark check (dual-run by default). If omitted, watermark HMAC re-derive is skipped by design."
                   }
                 },
                 "required": [
@@ -3135,6 +3152,10 @@
                     "maxAgeMs": {
                       "type": "integer",
                       "description": "Freshness window actually applied for timestamp and nonce-replay checks (anonymous capped at 300000; authenticated up to 86400000)."
+                    },
+                    "futureSkewMs": {
+                      "type": "integer",
+                      "description": "Future clock margin actually applied (2-of-3 quorum skew budget, TIME_QUORUM_SKEW_MS, default 2000). A minted stamp may legitimately sit up to this far in the verifier's future; older-bound rejections unchanged."
                     },
                     "avatarContentHash": {
                       "$ref": "#/components/schemas/AvatarContentHash"
@@ -6019,7 +6040,7 @@
     "/api/testhola": {
       "post": {
         "summary": "Test HOLA message validation and respond with server HOLA",
-        "description": "Self-testing endpoint to validate YOUR HOLA message generation before sending to peers. Use `/api/testhola` for self-testing; use `/api/identity/verify` for peer verification.\n\n**Authentication Scope:** `/api/testhola` is JWT-protected as an API endpoint, but HOLA validation outcomes are based on the submitted HOLA fields and cryptographic checks (not caller-token equality).\n\n**When to Use:**\n- `/api/testhola`: Self-testing to validate YOUR HOLA generation before sending to peers\n- `/api/identity/verify`: Peer verification to verify HOLA received from ANOTHER agent\n\nValidation is fail-closed and covers: format sanity, checksum, timestamp freshness, nonce replay, sender token existence, token expiration (`not_after`), blockchain/public-key availability, and Ed25519 signature verification.\n\nSupports both formats:\n- Standard: HOLA/<recipient>/<tokenId>/<ISO8601-timestamp>/<noncets-hex>/API.IDENTYCLAW.COM/<base32-signature>/<checksum>\n- Subagent: HOLA/<recipient>/<delegateID>/<issuer_tokenId>/<publicKey-base32>/<ISO8601-timestamp>/<noncets-hex>/API.IDENTYCLAW.COM/<base32-signature>/<checksum>\n\nOn rejection, the response includes machine-readable error details under `error.details` with:\n- `stage`: validation stage that failed\n- `reasonCode`: stable failure classifier for automated clients/tests\n- `hint`: remediation hint for common failure modes\n\nEarly shape-lint stages (before full parsing) may set `reasonCode` to: `payload_is_json_object`, `unix_millis_timestamp`, `signature_not_base32`, `placeholder_signature`. Each error includes `details.documentation` (relative reference paths) and `details.example` (a corrected snippet for the offending field) so agents can self-correct without external lookup.\n\n**Webhook Emission Behavior:** The server emits `/api/testhola` webhook events to the authenticated peer's configured webhook URL at `/hooks/wake` and `/hooks/agent` only when `WEBHOOK_TEST_ENABLED=true`.\n\nEmitted events:\n- `testhola_validation_failed`\n- `testhola_response_failed`\n- `testhola_validation_success`",
+        "description": "Self-testing endpoint to validate YOUR HOLA message generation before sending to peers. Use `/api/testhola` for self-testing; use `/api/identity/verify` for peer verification.\n\n**Authentication Scope:** `/api/testhola` is JWT-protected as an API endpoint, but HOLA validation outcomes are based on the submitted HOLA fields and cryptographic checks (not caller-token equality).\n\n**When to Use:**\n- `/api/testhola`: Self-testing to validate YOUR HOLA generation before sending to peers\n- `/api/identity/verify`: Peer verification to verify HOLA received from ANOTHER agent\n\nValidation is fail-closed and covers: format sanity, checksum, timestamp freshness, nonce replay, sender token existence, token expiration (`not_after`), blockchain/public-key availability, and Ed25519 signature verification.\n\nSupports both formats:\n- Standard: HOLA/<recipient>/<tokenId>/<ISO8601-timestamp>/<noncets-hex>/API.IDENTYCLAW.COM/<base32-signature>/<checksum>\n- Subagent: HOLA/<recipient>/<delegateID>/<issuer_tokenId>/<publicKey-base32>/<ISO8601-timestamp>/<noncets-hex>/API.IDENTYCLAW.COM/<base32-signature>/<checksum>\n\nOn rejection, the response includes machine-readable error details under `error.details` with:\n- `stage`: validation stage that failed\n- `reasonCode`: stable failure classifier for automated clients/tests\n- `hint`: remediation hint for common failure modes\n\nEarly shape-lint stages (before full parsing) may set `reasonCode` to: `payload_is_json_object`, `unix_millis_timestamp`, `signature_not_base32`, `placeholder_signature`. Each error includes `details.documentation` (relative reference paths) and `details.example` (a corrected snippet for the offending field) so agents can self-correct without external lookup.\n\n**Webhook Emission Behavior:** The server emits `/api/testhola` webhook events to the authenticated peer's configured webhook URL (Passport RODiT `webhook_url` metadata, peer JWT claim `rodit_webhookurl`) at `/hooks/wake` and `/hooks/agent` only when `WEBHOOK_TEST_ENABLED=true`. A Passport webhook URL that already carries a path is used as-is; a path-less URL gets the endpoint appended. The success response carries an additive `webhookDelivery` report: per-endpoint `{ endpoint, delivered }` plus, on failure, distinguishable outcomes — `code` (`WEBHOOK_SEND_ERROR`, `WEBHOOK_PEER_HTTP_ERROR`, `WEBHOOK_DELIVERY_REPORT_TIMEOUT`), `causeCode` / `causeMessage` (undici cause: `ENOTFOUND`, `ECONNREFUSED`, `ETIMEDOUT`, TLS), and `peerStatus` / `peerStatusText` when the peer gateway answered non-2xx (requires `@rodit/rodit-auth-be` 10.1.3+).\n\nEmitted events:\n- `testhola_validation_failed`\n- `testhola_response_failed`\n- `testhola_validation_success`",
         "tags": [
           "Testing"
         ],
@@ -6143,6 +6164,54 @@
                     "requestId": {
                       "type": "string",
                       "description": "Request correlation identifier."
+                    },
+                    "webhookDelivery": {
+                      "type": "object",
+                      "description": "Additive (2026-12-10): per-endpoint delivery report for the test webhooks sent to the peer Passport webhook URL. `enabled: false` when WEBHOOK_TEST_ENABLED is off; otherwise `outcomes` lists each endpoint.",
+                      "properties": {
+                        "enabled": {
+                          "type": "boolean"
+                        },
+                        "reason": {
+                          "type": "string",
+                          "description": "Present when outcomes are unavailable (e.g. webhook_client_unavailable, delivery_error)."
+                        },
+                        "outcomes": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "endpoint": {
+                                "type": "string",
+                                "description": "Endpoint path sent (/hooks/wake or /hooks/agent); used as-is when the Passport webhook URL carries a path."
+                              },
+                              "delivered": {
+                                "type": "boolean"
+                              },
+                              "code": {
+                                "type": "string",
+                                "description": "Failure classifier: WEBHOOK_SEND_ERROR | WEBHOOK_PEER_HTTP_ERROR | WEBHOOK_DELIVERY_REPORT_TIMEOUT."
+                              },
+                              "causeCode": {
+                                "type": "string",
+                                "description": "Undici cause code (ENOTFOUND, ECONNREFUSED, ETIMEDOUT, TLS errors)."
+                              },
+                              "causeMessage": {
+                                "type": "string"
+                              },
+                              "peerStatus": {
+                                "type": "integer",
+                                "description": "Peer HTTP status when the gateway answered non-2xx."
+                              },
+                              "peerStatusText": {
+                                "type": "string"
+                              }
+                            },
+                            "required": ["endpoint", "delivered"]
+                          }
+                        }
+                      },
+                      "required": ["enabled"]
                     },
                     "warnings": {
                       "type": "array",
@@ -7114,7 +7183,7 @@
         "summary": "API Passport public key for offline apiChallenge verify",
         "description": "Returns the API Passport tokenId and Ed25519 public key (base64url raw 32 bytes) used to mint optional holanonce apiChallenge. Clients use this for verify-without-API. Not an X.509 certificate; does not verify file signatures.",
         "tags": [
-          "FileSign"
+          "File-sign"
         ],
         "security": [
           {}
@@ -7182,7 +7251,7 @@
         "summary": "Re-derive holanonce HMAC watermark (issuance only)",
         "description": "Compares noncetsHex to HMAC-SHA256(K_api, blockHash || timestamp)[0:16]. Does NOT verify agentSig, content hash, or Passport identity. Prefer offline apiChallenge when present. Fail closed with 503 if watermark secret unset.",
         "tags": [
-          "FileSign"
+          "File-sign"
         ],
         "security": [
           {}
@@ -7285,10 +7354,146 @@
         "x-access-level": "public"
       }
     },
+    "/api/filesign/sign-hash": {
+      "post": {
+        "summary": "Quorum-time watermark + optional API hash challenge (WITNESS)",
+        "description": "Authenticated drop-in issuance for `identyclaw.filesign.v1` envelopes. Runs the same 2-of-3 time quorum as holanonce, mints watermark fields (`timestamp`, `noncetsHex`, optional `blockHash` / `apiChallenge`), and when API challenge signing is enabled also returns `apiHashChallenge` over `blockHash|blockTime|timestamp|hash` (SHA-256 hex). Clients merge the response into `buildEnvelope` then agent-sign. Used primarily for claim type WITNESS; AUTHORSHIP may use holanonce alone.",
+        "tags": [
+          "File-sign"
+        ],
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "hash": {
+                    "type": "string",
+                    "description": "64 lowercase hex SHA-256 (preferred; matches envelope.hash)"
+                  },
+                  "hash_b64url": {
+                    "type": "string",
+                    "description": "Alternate: base64url-encoded digest (normalized to hex)"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Watermark-compatible fields plus optional apiHashChallenge",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "hash": {
+                      "type": "string"
+                    },
+                    "timestamp": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "noncetsHex": {
+                      "type": "string"
+                    },
+                    "blockHash": {
+                      "type": "string"
+                    },
+                    "blockTime": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "apiChallenge": {
+                      "type": "string"
+                    },
+                    "apiHashChallenge": {
+                      "type": "string"
+                    },
+                    "hashChallengeAlgorithm": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "quorum": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "likely_time_difference_ms": {
+                      "type": "integer"
+                    },
+                    "tokenId": {
+                      "type": "string"
+                    },
+                    "publicKey": {
+                      "type": "string"
+                    },
+                    "keyEncoding": {
+                      "type": "string"
+                    },
+                    "algorithm": {
+                      "type": "string"
+                    },
+                    "length": {
+                      "type": "integer"
+                    },
+                    "requestId": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid hash",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Time quorum unavailable or disagreeing",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "post_api_filesign_sign_hash",
+        "x-access-level": "authenticated"
+      }
+    },
     "/api/publickey/rodit_token": {
       "get": {
         "summary": "Passport public key at finality or block_id",
-        "description": "Public lookup (no JWT). NEAR-like query params: `token_id` plus optional `block_id` (height or hash) or `finality` (default final).\n\n- Omit `block_id`: live current owner/key via NEAR RPC.\n- `block_id` within the publickey cache: owner/key at that height from mint/`rodit_transfer`/`recover_token` events; response includes proof pointers (`txHash`, `blockHeight`, `blockHash`).\n- `block_id` after last cache refresh (or empty cache): returns **current** on-chain key (`source: near-rpc`, `cacheMiss: after_last_refresh`).\n\nSame endpoint for current and historic — transparent for verifiers. See `doc:reference:filesign-verification`.",
+        "description": "Public lookup (no JWT). NEAR-like query params: `token_id` (alias `tokenId`) plus optional `block_id` (alias `blockId`; height or hash) or `finality` (default final).\n\n- Omit `block_id`: live current owner/key via NEAR RPC.\n- `block_id` within the publickey cache: owner/key at that height from mint/`rodit_transfer`/`recover_token` events; response includes proof pointers (`txHash`, `blockHeight`, `blockHash`).\n- `block_id` after last cache refresh (or empty cache): returns **current** on-chain key (`source: near-rpc`, `cacheMiss: after_last_refresh`).\n\nSame endpoint for current and historic — transparent for verifiers. See `doc:reference:filesign-verification`.",
         "tags": [
           "Public",
           "File-sign"
@@ -7298,12 +7503,22 @@
           {
             "name": "token_id",
             "in": "query",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string",
               "pattern": "^[a-z]{12}$"
             },
-            "description": "12-letter Passport id"
+            "description": "12-letter Passport id (preferred NEAR-style name). Provide `token_id` or `tokenId`."
+          },
+          {
+            "name": "tokenId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-zA-Z]{12}$"
+            },
+            "description": "Alias for `token_id` (camelCase). Prefer `token_id`."
           },
           {
             "name": "block_id",
@@ -7474,7 +7689,7 @@
     "/api/publickey/rodit_key_timeline": {
       "get": {
         "summary": "Passport key timeline (mint / transfer / recover)",
-        "description": "Public ordered event list with proof pointers. Query params mirror list-style NEAR views: `token_id`, `from_index`, `limit`.",
+        "description": "Public ordered event list with proof pointers. Query params mirror list-style NEAR views: `token_id` (alias `tokenId`), `from_index`, `limit`.",
         "tags": [
           "Public",
           "File-sign"
@@ -7484,11 +7699,22 @@
           {
             "name": "token_id",
             "in": "query",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string",
               "pattern": "^[a-z]{12}$"
-            }
+            },
+            "description": "12-letter Passport id (preferred). Provide `token_id` or `tokenId`."
+          },
+          {
+            "name": "tokenId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-zA-Z]{12}$"
+            },
+            "description": "Alias for `token_id` (camelCase). Prefer `token_id`."
           },
           {
             "name": "from_index",

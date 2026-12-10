@@ -13,9 +13,11 @@ const {
   RoditClient,
   roditManager,
   api_fetchpublickeybytes,
+  authenticate_webhook,
+  parseRoditJwtDurationSeconds,
+  resolveSessionExpirationUnix,
+  resolveCredentialExpirationUnix,
 } = require("@rodit/rodit-auth-be");
-// Helpers not yet on the @rodit/rodit-auth-be public barrel.
-const roditAuthCompat = require("../utils/rodit-auth-compat");
 const { extractApiErrorInfo } = require("./test-utils");
 
 module.exports = {
@@ -65,7 +67,7 @@ module.exports = {
     const sdk = require("@rodit/rodit-auth-be");
 
     assert.strictEqual(typeof sdk.authenticate_apicall, "function");
-    assert.strictEqual(typeof roditAuthCompat.authenticate_webhook, "function");
+    assert.strictEqual(typeof sdk.authenticate_webhook, "function");
     assert.strictEqual(typeof sdk.validatepermissions, "function");
     assert.strictEqual(typeof sdk.logout_client, "function");
     assert.strictEqual(typeof sdk.login_client_withnep413, "function");
@@ -77,9 +79,9 @@ module.exports = {
     assert.strictEqual(typeof sdk.isNonEmptyUrlClaim, "function");
     assert.strictEqual(typeof sdk.isFederatedRoditLogin, "function");
     assert.strictEqual(typeof sdk.validateFederatedLoginTarget, "function");
-    assert.strictEqual(typeof roditAuthCompat.parseRoditJwtDurationSeconds, "function");
-    assert.strictEqual(typeof roditAuthCompat.resolveSessionExpirationUnix, "function");
-    assert.strictEqual(typeof roditAuthCompat.resolveCredentialExpirationUnix, "function");
+    assert.strictEqual(typeof sdk.parseRoditJwtDurationSeconds, "function");
+    assert.strictEqual(typeof sdk.resolveSessionExpirationUnix, "function");
+    assert.strictEqual(typeof sdk.resolveCredentialExpirationUnix, "function");
     assert.strictEqual(typeof sdk.api_fetchpublickeybytes, "function");
     assert.strictEqual(typeof api_fetchpublickeybytes, "function");
 
