@@ -28,6 +28,7 @@
     "ENABLED_TEST_SUITES": [
       "authentication",
       "authenticationComprehensive",
+      "loginNonceReplay",
       "contentType",
       "errorHandling",
       "holaVerificationCoverage",

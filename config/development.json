@@ -29,6 +29,7 @@
       "stressTests",
       "authentication",
       "authenticationComprehensive",
+      "loginNonceReplay",
       "contentType",
       "errorHandling",
       "holaVerificationCoverage",

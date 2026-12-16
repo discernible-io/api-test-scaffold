@@ -44,6 +44,31 @@ function extractLoginOrApiErrorCode(payload) {
   return null;
 }
 
+/**
+ * Fetch a login challenge from GET /api/login/timestamp.
+ * rodit-auth-be 11.0.0: the challenge returns a mandatory-login `nonce`
+ * beside timestamp/timestamp_iso. Pre-11 hosts omit `nonce` (nonce: null).
+ */
+async function fetchLoginChallenge(apiEndpoint, requestId) {
+  const tsResp = await fetch(`${apiEndpoint}/api/login/timestamp`, {
+    method: "GET",
+    headers: { "X-Request-ID": requestId || ulid() },
+  });
+  const tsBody = await readResponseBodySafe(tsResp);
+  return {
+    status: tsResp.status,
+    timestamp: Number.isInteger(tsBody?.timestamp) ? tsBody.timestamp : null,
+    timestampIso:
+      typeof tsBody?.timestamp_iso === "string" && tsBody.timestamp_iso.length > 0
+        ? tsBody.timestamp_iso
+        : null,
+    nonce:
+      typeof tsBody?.nonce === "string" && tsBody.nonce.length > 0
+        ? tsBody.nonce.trim()
+        : null,
+  };
+}
+
 async function buildLikelyValidLoginBody(apiEndpoint) {
   let tokenId = "bjbvcjzqbdsj";
   try {
@@ -54,13 +79,15 @@ async function buildLikelyValidLoginBody(apiEndpoint) {
     // Keep deterministic fallback token id.
   }
 
-  const tsResp = await fetch(`${apiEndpoint}/api/login/timestamp`, { method: "GET" });
-  const tsBody = await readResponseBodySafe(tsResp);
-  const timestamp = Number(tsBody?.timestamp) || Math.floor(Date.now() / 1000);
+  // 11.0.0: carry the challenge pair (timestamp + nonce) so the probe passes
+  // the mandatory-nonce gate and fails (as intended) at signature verification.
+  const challenge = await fetchLoginChallenge(apiEndpoint);
+  const timestamp = challenge.timestamp || Math.floor(Date.now() / 1000);
 
   return {
     roditid: tokenId,
     timestamp,
+    ...(challenge.nonce ? { nonce: challenge.nonce } : {}),
     roditid_base64url_signature: crypto.randomBytes(64).toString("base64url"),
   };
 }
@@ -132,6 +159,7 @@ module.exports = {
   readResponseBodySafe,
   hasStructuredErrorPayload,
   extractLoginOrApiErrorCode,
+  fetchLoginChallenge,
   buildLikelyValidLoginBody,
   probeHttpRejection,
   runOpenapiContractCase,

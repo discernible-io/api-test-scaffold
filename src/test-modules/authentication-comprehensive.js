@@ -14,7 +14,9 @@
  * - login_client_withaccountid (accountid-based)
  * - login_client_withnep413 (NEP413-based)
  * - login_portal (portal authentication)
- * - optional login nonce (9.16.2): legacy timestamp-only, challenge+nonce, replay, INVALID_LOGIN_NONCE
+ * - mandatory login nonce (11.0.0): legacy no-nonce body → LOGIN_NONCE_REQUIRED,
+ *   challenge+nonce happy path, nonce replay, INVALID_LOGIN_NONCE (matrix in
+ *   testLoginMandatoryNonceCoverage; TTL/expiry evidence in testSignatureTampering)
  */
 
 const { ulid } = require("ulid");
@@ -39,6 +41,7 @@ const {
 const {
   readResponseBodySafe,
   extractLoginOrApiErrorCode,
+  fetchLoginChallenge,
   buildLikelyValidLoginBody,
   runOpenapiContractCase,
   hasStructuredErrorPayload,
@@ -490,9 +493,16 @@ const comprehensiveAuthenticationTests = {
       const client = await getRoditClientForTest();
       const config_own_rodit = await client.stateManager.getConfigOwnRodit();
       const timestamp = Math.floor(Date.now() / 1000) + 86400; // 24 hours in future
-      
+
+      // rodit-auth-be 11.0.0: pass a challenge nonce so the future timestamp
+      // reaches the target's timestamp validation (no client nonce fail-fast).
+      const challenge = await fetchLoginChallenge(api_ep, correlationId);
+
       // Use deep dependency to pass custom timestamp
-      const loginResult = await authMwLoginServer(config_own_rodit, { timestamp });
+      const loginResult = await authMwLoginServer(config_own_rodit, {
+        timestamp,
+        nonce: challenge.nonce,
+      });
       
       // Should fail with timestamp validation error
       if (loginResult && !loginResult.error) {
@@ -1094,11 +1104,21 @@ const comprehensiveAuthenticationTests = {
       const client = await getRoditClientForTest();
       const config_own_rodit = await client.stateManager.getConfigOwnRodit();
 
+      // rodit-auth-be 11.0.0: the login nonce is mandatory. These probes pass
+      // deliberately-bad timestamps alongside a real challenge nonce so the
+      // target's timestamp/TTL validation is what rejects them (the matrix's
+      // TTL/expiry-boundary evidence) — otherwise the client would fail fast
+      // on LOGIN_NONCE_REQUIRED before the timestamp is ever judged.
+      const tamperChallenge = await fetchLoginChallenge(api_ep, correlationId);
+
       // Test Case 1: Modify message after signature generation
       // We'll use a future timestamp which should be rejected
       try {
         const timestamp = Math.floor(Date.now() / 1000) + 3600; // 1 hour in future
-        const loginResult = await authMwLoginServer(config_own_rodit, { timestamp });
+        const loginResult = await authMwLoginServer(config_own_rodit, {
+          timestamp,
+          nonce: tamperChallenge.nonce,
+        });
         pushNegativeLoginMiddlewareResult(
           results,
           "Future timestamp (message tampering)",
@@ -1115,7 +1135,10 @@ const comprehensiveAuthenticationTests = {
       // Test Case 2: Negative timestamp (invalid signature context)
       try {
         const timestamp = -1;
-        const loginResult = await authMwLoginServer(config_own_rodit, { timestamp });
+        const loginResult = await authMwLoginServer(config_own_rodit, {
+          timestamp,
+          nonce: tamperChallenge.nonce,
+        });
         pushNegativeLoginMiddlewareResult(
           results,
           "Negative timestamp (invalid signature context)",
@@ -1132,7 +1155,10 @@ const comprehensiveAuthenticationTests = {
       // Test Case 3: Zero timestamp (edge case)
       try {
         const timestamp = 0;
-        const loginResult = await authMwLoginServer(config_own_rodit, { timestamp });
+        const loginResult = await authMwLoginServer(config_own_rodit, {
+          timestamp,
+          nonce: tamperChallenge.nonce,
+        });
         pushNegativeLoginMiddlewareResult(
           results,
           "Zero timestamp (edge case)",
@@ -1145,7 +1171,10 @@ const comprehensiveAuthenticationTests = {
       // Test Case 4: Very old timestamp (signature expired)
       try {
         const timestamp = Math.floor(Date.now() / 1000) - 86401; // 24 hours + 1 second ago
-        const loginResult = await authMwLoginServer(config_own_rodit, { timestamp });
+        const loginResult = await authMwLoginServer(config_own_rodit, {
+          timestamp,
+          nonce: tamperChallenge.nonce,
+        });
         pushNegativeLoginMiddlewareResult(
           results,
           "Expired timestamp (signature expired)",
@@ -1358,13 +1387,19 @@ const comprehensiveAuthenticationTests = {
             `Needed valid login timestamp context for MISSING_BASE64URL_SIGNATURE probe, got status ${tsResponse.status}`,
           );
         }
+        // rodit-auth-be 11.0.0: mandatory nonce gate precedes signature checks —
+        // carry the challenge nonce so the probe reaches MISSING_BASE64URL_SIGNATURE.
+        const probeBody = { roditid: "bjbvcjzqbdsj", timestamp: tsBody.timestamp };
+        if (typeof tsBody.nonce === "string" && tsBody.nonce.length > 0) {
+          probeBody.nonce = tsBody.nonce.trim();
+        }
         const response = await fetch(`${apiEndpoint}/api/login`, {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
             "X-Request-ID": requestId,
           },
-          body: JSON.stringify({ roditid: "bjbvcjzqbdsj", timestamp: tsBody.timestamp }),
+          body: JSON.stringify(probeBody),
         });
         const body = await readResponseBodySafe(response);
         if (response.status !== 400) {
@@ -1427,16 +1462,21 @@ const comprehensiveAuthenticationTests = {
     ),
 
   /**
-   * Optional login nonce (rodit-auth-be 9.16.2):
-   * (1) legacy timestamp-only login still OK
-   * (2) challenge+nonce login succeeds when host issues nonce
-   * (3) replay of same nonce fails (LOGIN_NONCE_REPLAY)
-   * (4) malformed nonce → INVALID_LOGIN_NONCE
-   * Soft-skips (2)/(3) when GET /api/login/timestamp does not yet return nonce.
+   * Mandatory login nonce (rodit-auth-be 11.0.0 breaking change — closes the
+   * CWE-294/307 login-replay residual, CodeCome CC-0001). Matrix:
+   * (1) stale/expired bodies fail — testSignatureTampering Test Case 4
+   *     (expired timestamp carrying a challenge nonce) is the TTL evidence;
+   * (2) fresh-within-window legacy body WITHOUT nonce → 400 LOGIN_NONCE_REQUIRED;
+   * (3) nonce reuse → LOGIN_NONCE_REPLAY;
+   * (4) TTL/expiry boundaries — testSignatureTampering Test Cases 1–4;
+   * (5) happy path with nonce → JWT;
+   * (6) malformed nonce → INVALID_LOGIN_NONCE.
+   * Soft-skips (2)/(3)/(5) when GET /api/login/timestamp returns no nonce
+   * (target not yet on 11.0.0 — reason login_nonce_not_issued_pre11).
    */
-  testLoginOptionalNonceCoverage: async (apiEndpoint) => {
+  testLoginMandatoryNonceCoverage: async (apiEndpoint) => {
     const moduleName = "authentication";
-    const testName = "testLoginOptionalNonceCoverage";
+    const testName = "testLoginMandatoryNonceCoverage";
     const correlationId = ulid();
     const testData = { apiEndpoint, correlationId };
     const results = [];
@@ -1454,26 +1494,19 @@ const comprehensiveAuthenticationTests = {
         throw new Error("Need own_rodit.token_id and private key for login nonce coverage");
       }
 
-      // (1) Legacy: explicit timestamp, no nonce → still succeeds
-      const legacyTs = Math.floor(Date.now() / 1000);
-      const legacyLogin = await authMwLoginServer(configOwnRodit, {
-        timestamp: legacyTs,
-        loginPath: "/api/login",
-        apiEndpoint,
-      });
-      const legacyOk = !!(legacyLogin?.success && legacyLogin?.jwt_token);
-      results.push({
-        name: "legacy timestamp-only login (no nonce) still OK",
-        passed: legacyOk,
-        reason: legacyOk
-          ? undefined
-          : legacyLogin?.error || legacyLogin?.errorCode || "login not-passed",
-        errorCode: legacyLogin?.errorCode || extractLoginOrApiErrorCode(legacyLogin),
-      });
+      // Challenge first: the mandatory matrix keys off the issued nonce.
+      const challenge = await fetchLoginChallenge(apiEndpoint, correlationId);
+      testData.challengeStatus = challenge.status;
+      testData.challengeHasNonce = !!challenge.nonce;
+      if (challenge.status !== 200 || challenge.timestamp == null) {
+        throw new Error(
+          `GET /api/login/timestamp failed: HTTP ${challenge.status}`,
+        );
+      }
 
-      // (4) Malformed nonce rejected client-side before POST
+      // (6) Malformed nonce rejected client-side before POST
       const malformed = await authMwLoginServer(configOwnRodit, {
-        timestamp: legacyTs,
+        timestamp: challenge.timestamp,
         nonce: "bad!!",
         loginPath: "/api/login",
         apiEndpoint,
@@ -1493,42 +1526,68 @@ const comprehensiveAuthenticationTests = {
         errorCode: malformedCode,
       });
 
-      // Challenge for optional nonce path
-      const tsResponse = await fetch(`${apiEndpoint}/api/login/timestamp`, {
-        method: "GET",
-        headers: { "X-Request-ID": correlationId },
-      });
-      const tsBody = await readResponseBodySafe(tsResponse);
-      testData.challengeStatus = tsResponse.status;
-      testData.challengeHasNonce =
-        typeof tsBody?.nonce === "string" && tsBody.nonce.length > 0;
-
-      if (tsResponse.status !== 200 || tsBody?.timestamp == null) {
-        throw new Error(
-          `GET /api/login/timestamp failed: HTTP ${tsResponse.status}`,
-        );
-      }
-
       if (!testData.challengeHasNonce) {
+        results.push({
+          name: "legacy no-nonce login body → 400 LOGIN_NONCE_REQUIRED",
+          passed: true,
+          skipped: true,
+          reason: "login_nonce_not_issued_pre11",
+        });
         results.push({
           name: "challenge+nonce login succeeds",
           passed: true,
           skipped: true,
-          reason: "login_nonce_not_issued",
+          reason: "login_nonce_not_issued_pre11",
         });
         results.push({
           name: "replay same nonce → LOGIN_NONCE_REPLAY",
           passed: true,
           skipped: true,
-          reason: "login_nonce_not_issued",
+          reason: "login_nonce_not_issued_pre11",
         });
       } else {
-        const nonce = String(tsBody.nonce).trim();
-        const timestamp = Number(tsBody.timestamp);
+        const nonce = challenge.nonce;
+        const timestamp = challenge.timestamp;
         const timeString =
-          typeof tsBody.timestamp_iso === "string" && tsBody.timestamp_iso.length > 0
-            ? tsBody.timestamp_iso
-            : await unixTimeToDateString(timestamp);
+          challenge.timestampIso || (await unixTimeToDateString(timestamp));
+
+        // (2) Fresh-within-window legacy body WITHOUT nonce. The signature is
+        // valid-shaped (real key over identifier + timestamp_iso) — an 11.0.0
+        // target must still reject with 400 LOGIN_NONCE_REQUIRED because the
+        // nonce gate precedes signature verification.
+        const legacySignature = Buffer.from(
+          nacl.sign.detached(
+            buildLoginSigningMessageBytes(roditid, timeString, null),
+            privateKey,
+          ),
+        ).toString("base64url");
+        const legacyResponse = await fetch(`${apiEndpoint}/api/login`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Request-ID": `${correlationId}-legacy-nononce`,
+          },
+          body: JSON.stringify({
+            roditid,
+            timestamp,
+            roditid_base64url_signature: legacySignature,
+          }),
+        });
+        const legacyBody = await readResponseBodySafe(legacyResponse);
+        const legacyCode = extractLoginOrApiErrorCode(legacyBody);
+        const legacyOk =
+          !legacyResponse.ok && legacyCode === "LOGIN_NONCE_REQUIRED";
+        results.push({
+          name: "legacy no-nonce login body → 400 LOGIN_NONCE_REQUIRED",
+          passed: legacyOk,
+          reason: legacyOk
+            ? undefined
+            : `expected 400 LOGIN_NONCE_REQUIRED, got HTTP ${legacyResponse.status} code=${legacyCode}`,
+          status: legacyResponse.status,
+          errorCode: legacyCode,
+        });
+
+        // (5) Happy path with nonce → JWT
         const messageBytes = buildLoginSigningMessageBytes(roditid, timeString, nonce);
         const signature = Buffer.from(
           nacl.sign.detached(messageBytes, privateKey),
@@ -1597,7 +1656,7 @@ const comprehensiveAuthenticationTests = {
           passed: failed.length === 0,
           message:
             failed.length === 0
-              ? "Optional login nonce coverage passed (or soft-skipped where host has no nonce)"
+              ? "Mandatory login nonce coverage passed (or soft-skipped where target is pre-11.0.0)"
               : `${failed.length} login-nonce subcase(s) not-passed`,
           details: { results, challengeHasNonce: testData.challengeHasNonce },
           error: failed.length
@@ -1634,6 +1693,9 @@ const comprehensiveAuthenticationTests = {
         note: "MISSING_LOGIN_IDENTIFIER when neither roditid nor accountid",
       },
       async (requestId) => {
+        // rodit-auth-be 11.0.0: mandatory-nonce gate precedes identifier checks —
+        // carry a challenge nonce so the probe reaches MISSING_LOGIN_IDENTIFIER.
+        const challenge = await fetchLoginChallenge(apiEndpoint, requestId);
         const response = await fetch(`${apiEndpoint}/api/login`, {
           method: "POST",
           headers: {
@@ -1641,7 +1703,8 @@ const comprehensiveAuthenticationTests = {
             "X-Request-ID": requestId,
           },
           body: JSON.stringify({
-            timestamp: Math.floor(Date.now() / 1000),
+            timestamp: challenge.timestamp || Math.floor(Date.now() / 1000),
+            ...(challenge.nonce ? { nonce: challenge.nonce } : {}),
             base64url_signature: "dGVzdA",
           }),
         });
@@ -1669,6 +1732,9 @@ const comprehensiveAuthenticationTests = {
         note: "LOGIN_IDENTIFIER_AMBIGUOUS when both roditid and accountid non-empty",
       },
       async (requestId) => {
+        // rodit-auth-be 11.0.0: mandatory-nonce gate precedes identifier checks —
+        // carry a challenge nonce so the probe reaches LOGIN_IDENTIFIER_AMBIGUOUS.
+        const challenge = await fetchLoginChallenge(apiEndpoint, requestId);
         const response = await fetch(`${apiEndpoint}/api/login`, {
           method: "POST",
           headers: {
@@ -1678,7 +1744,8 @@ const comprehensiveAuthenticationTests = {
           body: JSON.stringify({
             roditid: "bjbvcjzqbdsj",
             accountid: "a".repeat(64),
-            timestamp: Math.floor(Date.now() / 1000),
+            timestamp: challenge.timestamp || Math.floor(Date.now() / 1000),
+            ...(challenge.nonce ? { nonce: challenge.nonce } : {}),
             base64url_signature: "dGVzdA",
           }),
         });
@@ -1800,6 +1867,11 @@ const comprehensiveAuthenticationTests = {
             roditid: "bjbvcjzqbdsj",
             timestamp: tsBody.timestamp,
             timestamp_iso: tsBody.timestamp_iso,
+            // rodit-auth-be 11.0.0: mandatory-nonce gate precedes timestamp checks —
+            // carry the challenge nonce so the probe reaches LOGIN_TIMESTAMP_AMBIGUOUS.
+            ...(typeof tsBody.nonce === "string" && tsBody.nonce.length > 0
+              ? { nonce: tsBody.nonce.trim() }
+              : {}),
             base64url_signature: "dGVzdA",
           }),
         });
@@ -1827,6 +1899,9 @@ const comprehensiveAuthenticationTests = {
         note: "INVALID_LOGIN_TIMESTAMP when timestamp is missing or not valid Unix seconds",
       },
       async (requestId) => {
+        // rodit-auth-be 11.0.0: mandatory-nonce gate precedes timestamp checks —
+        // carry a challenge nonce so the probe reaches INVALID_LOGIN_TIMESTAMP.
+        const challenge = await fetchLoginChallenge(apiEndpoint, requestId);
         const response = await fetch(`${apiEndpoint}/api/login`, {
           method: "POST",
           headers: {
@@ -1836,6 +1911,7 @@ const comprehensiveAuthenticationTests = {
           body: JSON.stringify({
             roditid: "bjbvcjzqbdsj",
             timestamp: "not-a-number",
+            ...(challenge.nonce ? { nonce: challenge.nonce } : {}),
             base64url_signature: "dGVzdA",
           }),
         });
