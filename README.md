@@ -36,6 +36,8 @@ Keep this section identical on **main**, **development**, and **slc** so the bra
 
 Suite names map to modules under `src/test-modules/` (see `src/test-system.js`). Checkmarks match `ENABLED_TEST_SUITES` in each branch config, not an aspirational full matrix.
 
+Route visibility and authentication are documented in the [route auth matrix](api-docs/route-auth-matrix.md) (venue-gear-filth item 19).
+
 | Suite | What it covers | **main** | **development** | **slc** |
 | --- | --- | :---: | :---: | :---: |
 | `authenticationComprehensive` | All login methods and dual-target federated login | ✓ | ✓ | — |
