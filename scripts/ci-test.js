@@ -78,6 +78,13 @@ function validateSdkConfig() {
   console.log("[ci-test] SDK configuration validation passed");
 }
 
+function runMinimumPackageAgeSelfTest() {
+  execFileSync(process.execPath, [path.join(ROOT, "scripts/enforce-minimum-package-age.sh"), "--self-test"], {
+    stdio: "inherit",
+  });
+  console.log("[ci-test] Minimum package age self-test passed");
+}
+
 function runPerfSloTests() {
   const testPath = path.join(ROOT, "sdk/test/perf-slo.test.js");
   if (!fs.existsSync(testPath)) {
@@ -124,6 +131,7 @@ function main() {
   syntaxCheck();
   validateConfigMappings();
   validateSdkConfig();
+  runMinimumPackageAgeSelfTest();
   runPerfSloTests();
   runSessionLifetimeTests();
 }

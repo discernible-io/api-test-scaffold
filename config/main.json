@@ -3,6 +3,7 @@
   "LOKI_TLS_SKIP_VERIFY": "false",
   "LOKI_URL": "https://grafana47.dihola.io:3100",
   "NEAR_CONTRACT_ID": "genaaaa-identyclaw-com.near",
+  "TEST_SYSTEM_DEFAULT_API_ENDPOINT": "https://api.identyclaw.com",
   "RODIT_NEAR_CREDENTIALS_SOURCE": "env",
   "SERVERPORT": 8080,
   "SERVICE_NAME": "webhook.discernible.io",

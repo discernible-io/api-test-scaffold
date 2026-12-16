@@ -11,6 +11,14 @@ const { logSuiteOutcome } = require("./test-modules/test-utils");
 /** Aggregate counter key — constitution terminology (test-rodit-constitution.md). */
 const NOT_PASSED = "not-passed";
 
+/**
+ * Config-driven default API endpoint (venue-gear-filth item 16).
+ * Single source for the last-resort endpoint — was two hardcoded literals.
+ */
+const DEFAULT_API_ENDPOINT = config.has("TEST_SYSTEM_DEFAULT_API_ENDPOINT")
+  ? config.get("TEST_SYSTEM_DEFAULT_API_ENDPOINT")
+  : "https://api.identyclaw.com";
+
 // Mapping of config test suite names to file paths (group by OpenAPI roles in ENABLED_TEST_SUITES order)
 const testModuleMapping = {
   authentication: "./test-modules/authentication-test",
@@ -136,13 +144,13 @@ async function resolveApiEndpointFromApp(app) {
     }
   }
 
-  // Last resort: Use hardcoded default for identyclaw API
-  const defaultEndpoint = "https://api.identyclaw.com";
-  logger.warn("Using default API endpoint (metadata resolution not-passed)", {
+  // Last resort: config-driven default for the IdentyClaw API (info-level allowed-fallback log).
+  logger.info("Using default API endpoint (metadata resolution not-passed)", {
     component: "TestRunner",
-    endpoint: defaultEndpoint,
+    endpoint: DEFAULT_API_ENDPOINT,
+    allowed_fallback: true,
   });
-  return defaultEndpoint;
+  return DEFAULT_API_ENDPOINT;
 }
 
 /**
@@ -192,14 +200,14 @@ class TestRunner {
       return resolvedEndpoint;
     }
     
-    // Last resort: Use hardcoded default
-    const defaultEndpoint = "https://api.identyclaw.com";
-    logger.warn("Using default API endpoint (all resolution methods not-passed)", {
+    // Last resort: config-driven default (info-level allowed-fallback log).
+    logger.info("Using default API endpoint (all resolution methods not-passed)", {
       component: "TestRunner",
       method: "getApiEndpoint",
-      endpoint: defaultEndpoint,
+      endpoint: DEFAULT_API_ENDPOINT,
+      allowed_fallback: true,
     });
-    return defaultEndpoint;
+    return DEFAULT_API_ENDPOINT;
   }
 
   /**

@@ -42,6 +42,46 @@ function validateStartupConfig() {
   config.validate(logger);
 }
 
+/**
+ * Emit the resolved configuration at startup as a redacted snapshot
+ * (standards Config PI 13, venue-gear-filth). Values whose key path matches
+ * the secret pattern are replaced with "[redacted]" — conservative by design.
+ */
+function logResolvedConfigSnapshot() {
+  const REDACTION_PATTERN = /SECRET|PASSWORD|CREDENTIALS|BASIC_AUTH|ROLE_ID|TOKEN(?!_TTL)/i;
+
+  const redact = (value, prefix) => {
+    if (Array.isArray(value)) {
+      return value.map((entry) => redact(entry, prefix));
+    }
+    if (value && typeof value === "object") {
+      const safe = {};
+      for (const [key, child] of Object.entries(value)) {
+        const keyPath = prefix ? `${prefix}.${key}` : key;
+        safe[key] = REDACTION_PATTERN.test(keyPath) ? "[redacted]" : redact(child, keyPath);
+      }
+      return safe;
+    }
+    return value;
+  };
+
+  try {
+    const snapshot = redact(config.getAllMerged(), "");
+    logger.infoWithContext("Resolved configuration snapshot (redacted)", {
+      component: "App",
+      event: "config_snapshot",
+      nodeEnv: config.has("NODE_ENV") ? config.get("NODE_ENV") : null,
+      config: snapshot,
+    });
+  } catch (error) {
+    logger.warnWithContext("Failed to emit resolved configuration snapshot", {
+      component: "App",
+      event: "config_snapshot",
+      error: error.message,
+    });
+  }
+}
+
 // Configure Loki transport for logging if LOKI_URL is set
 (() => {
   const bootstrapContext = createLogContext("App", "lokiBootstrap", {
@@ -471,6 +511,7 @@ startServer().catch(error => {
     logger.info("Initializing RODiT configuration", serverContext);
 
     validateStartupConfig();
+    logResolvedConfigSnapshot();
 
     // Create and initialize the client in one step
     roditClient = await RoditClient.create('client');

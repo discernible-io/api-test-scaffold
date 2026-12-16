@@ -6065,20 +6065,20 @@ const identyclawApiTests = {
       for (let i = 0; i < 5; i++) {
         try {
           await client.request('GET', '/api/holanonce16ts');
-          rapidRequests.push({ success: true });
+          rapidRequests.push({ passed: true });
         } catch (error) {
           const errorInfo = extractApiErrorInfo(error);
-          rapidRequests.push({ success: false, statusCode: errorInfo.statusCode });
+          rapidRequests.push({ passed: false, statusCode: errorInfo.statusCode });
         }
       }
 
       const rateLimited = rapidRequests.some(r => r.statusCode === 429);
       results.push({
         name: "Rate limiting detected",
-        passed: rateLimited || rapidRequests.every(r => r.success),
+        passed: rateLimited || rapidRequests.every(r => r.passed),
         rateLimited,
         totalRequests: rapidRequests.length,
-        failedRequests: rapidRequests.filter(r => !r.success).length,
+        failedRequests: rapidRequests.filter(r => !r.passed).length,
       });
 
       // Test 3: Wait and retry (rate limit recovery)

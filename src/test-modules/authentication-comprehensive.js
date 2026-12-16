@@ -1273,7 +1273,7 @@ const comprehensiveAuthenticationTests = {
           const value = entry.value;
           return {
             index,
-            success: !!(value?.success && value?.jwt_token),
+            passed: !!(value?.success && value?.jwt_token),
             jwt_token: value?.jwt_token || null,
             error: value?.error || null,
             errorCode: value?.errorCode || value?.failureReason || null,
@@ -1283,7 +1283,7 @@ const comprehensiveAuthenticationTests = {
         const reason = entry.reason;
         return {
           index,
-          success: false,
+          passed: false,
           jwt_token: null,
           error: reason?.message || String(reason),
           errorCode: reason?.code || reason?.errorCode || null,
@@ -1291,8 +1291,8 @@ const comprehensiveAuthenticationTests = {
         };
       });
 
-      const succeeded = loginOutcomes.filter((o) => o.success);
-      const failures = loginOutcomes.filter((o) => !o.success);
+      const succeeded = loginOutcomes.filter((o) => o.passed);
+      const failures = loginOutcomes.filter((o) => !o.passed);
       testData.loginOutcomes = loginOutcomes;
 
       results.push({
