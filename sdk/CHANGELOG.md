@@ -2,6 +2,179 @@
 
 All notable changes to `@rodit/rodit-auth-be` are documented here.
 
+## [11.0.0] — 2026-12-15
+
+### Reconciled from the registry (10.1.5 was published off-main on 12-11)
+
+- **Node 26 webhook send (`UND_ERR_INVALID_ARG`):** outbound webhook delivery
+  calls `undici.fetch` from the same package that builds the DNS-pinning
+  `Agent`, not Node's global `fetch` (Node 26 bundles undici 8 and rejects an
+  npm undici-6 dispatcher before any network I/O — live peers looked dead).
+  Backported from the 12-11 afar-elder-acorn deployment fix; was on npm
+  (10.1.5) but missing from main.
+- **Peer HTTP error classification refined:** peer non-2xx answers return
+  `error.code: "WEBHOOK_PEER_HTTP_ERROR"` top-level (transport failures keep
+  `WEBHOOK_SEND_ERROR` + `causeCode`) — `causeCode` is no longer double-stuffed.
+
+### Breaking
+
+- **Mandatory login nonce (CWE-294 / CWE-307 — CC-0001 residual closed):**
+  `POST /api/login` rejects bodies without a server-issued nonce
+  (`400 LOGIN_NONCE_REQUIRED`). The legacy no-nonce lane — replayable inside
+  the challenge max-age window — is removed. Sign
+  `identifier + timestamp_iso + nonce` from the same
+  `GET /api/login/timestamp` challenge. `login_portal` requires
+  `options.nonce`; the SDK's outbound `login_server` fails loudly
+  `LOGIN_NONCE_REQUIRED` when the target host's challenge route does not
+  issue one (host misconfiguration, distinct from a peer 401).
+- **Hosts:** wire `createLoginTimestampChallenge()` into
+  `GET /api/login/timestamp` and return `nonce` beside
+  `timestamp` / `timestamp_iso` before upgrading to ^11.
+- **NEP-413 logins unchanged:** `login_client_withnep413`'s `nonce` field is
+  the NEP-413 protocol field, not the login-challenge nonce.
+- **Known limitation (documented, unchanged):** the nonce replay cache is
+  process-local (`loginNonceReplayCache`); horizontally scaled instances need
+  a shared store (future work — see vegan-cramp-boots).
+
+## [10.1.4] — 2026-12-10
+
+### Docs
+
+- README: document distinguishable webhook send failure outcomes
+  (`causeCode` / `causeMessage` / `peerStatus`, `WEBHOOK_PEER_HTTP_ERROR`) and
+  lead the release list with 10.1.3. Docs-only release — code identical to
+  10.1.3.
+
+## [10.1.3] — 2026-12-10
+
+### Added
+
+- **Distinguishable webhook send failures:** failed webhook sends now carry
+  `causeCode` / `causeMessage` (undici `err.cause` — `ENOTFOUND`, `ECONNREFUSED`,
+  `ETIMEDOUT`, TLS errors) and, when the peer gateway answered with a non-2xx
+  status, `peerStatus` / `peerStatusText` (`WEBHOOK_PEER_HTTP_ERROR`). Callers can
+  finally tell "no connection" apart from "peer answered 4xx/5xx" without parsing
+  message strings.
+
+## [10.1.2] — 2026-11-29
+
+### Fixed
+
+- **NEAR RPC 429 backoff:** `fetchNearRpc` retries the same URL up to
+  `NEAR_RPC_429_MAX_RETRIES` (default **2**) with `Retry-After` or exponential
+  backoff before switching to the one alternate. Avoids immediate archival →
+  pruned FastNear fallthrough that produced false tip misses (`UNKNOWN_BLOCK`).
+
+## [10.1.1] — 2026-11-29
+
+### Added
+
+- **Public exports:** restore `authenticate_webhook` and JWT session/credential
+  duration helpers (`parseRoditJwtDurationSeconds`, `resolveSessionExpirationUnix`,
+  `resolveCredentialExpirationUnix`) on the package root. Re-export webhook
+  factory helpers (`createWebhookHandler`, `processWebhookEvent`,
+  `WebhookEventHandlerFactory`) at top level for parity with `extractWebhook*`.
+  No behavior change — export surface only.
+
+## [10.1.0] — 2026-11-29
+
+### Added
+
+- **`api_fetchpublickeybytes({ token_id, block_id? })`:** IdentyClaw HTTP twin of
+  `nearorg_rpc_fetchpublickeybytes` for `GET /api/publickey/rodit_token` (historic
+  when `block_id` is set). API base from config/env `IDENTYCLAW_API_BASE` (default
+  `https://api.identyclaw.com`), same pattern as `NEAR_RPC_URL`. Returns normalized
+  `publicKey` / `owner_id` / `source` / proof pointers plus `publicKeyBytes`.
+  Current-key login still uses NEAR RPC `nearorg_rpc_tokenfromroditid` unchanged.
+
+## [10.0.5] — 2026-11-15
+
+### Added
+
+- **TypeScript entry types:** ships `index.d.ts` for login, authorize, and webhook middleware surfaces.
+
+### Changed
+
+- **Package metadata:** NEAR / agent-focused description and keywords; `engines.node` is `>=20`.
+
+## [10.0.4] — 2026-11-15
+
+### Fixed
+
+- **Client permission wildcards:** `RoditClient.isOperationPermitted` matches `*` keys as anchored globs. Regex metacharacters in the key are literal, and every `*` is expanded. This removes substring matches and polynomial backtracking from permission keys.
+
+## [10.0.3] — 2026-11-14
+
+### Changed
+
+- **License:** package is now **AGPL-3.0-only** (was `UNLICENSED`). See root /
+  package [`LICENSE`](LICENSE).
+
+## [10.0.2] — 2026-11-12
+
+### Changed
+
+- **NEAR RPC deadlines and fallback:** All blockchain RPC POSTs go through
+  `fetchNearRpc` with `NEAR_RPC_TIMEOUT` (default 5000ms in `FALLBACK_DEFAULTS`).
+  On timeout / network / 429 / 5xx, at most one alternate endpoint is used
+  (`FALLBACK_DEFAULTS.NEAR_RPC_URL` = `https://rpc.mainnet.fastnear.com` when
+  different from primary). The switch is logged; silent multi-retry loops removed
+  from `fetchWithRetry`.
+- **Logging cause fields:** `createLogContext` sets `operation` and `sourceId`;
+  RPC warn/error paths include `result` / `resultText` per logging-standard.
+
+## [10.0.1] — 2026-11-11
+
+### Removed
+
+- Dead / unreachable code with no in-repo or named consumer callers: root `utils.js`,
+  performance middleware example modules, unused env helpers, unused `services/utils`
+  helpers, and `nearorg_rpc_listpublicagents`.
+- Kept `config.getAllMerged` (startup snapshots in idclawserver / lastcradle / slc).
+
+## [10.0.0] — 2026-11-11
+
+### Fixed
+
+- **Bearer JWT peer re-verification vs login challenge max-age:**
+  `validate_jwt_token_be` no longer re-applies `API_DEFAULT_OPTIONS.TIMESTAMP_MAX_AGE`
+  (default 300s) to JWT `iat` when calling `verify_peer_rodit`. Login challenges still
+  enforce that window; bearer freshness remains JWT `exp`/`nbf` plus session
+  `session_exp` / status. Ownership proof via `iat` + `rodit_idsignature` is unchanged.
+  New option: `verify_peer_rodit(..., peerNonce, { enforceLoginChallengeTimestamp })`
+  (default `true`; JWT validation passes `false`).
+
+## [9.17.4] — 2026-10-21
+
+### Changed
+
+- **`login_client` / `POST /api/login` timestamp body:** accepts exactly one of
+  Unix-seconds `timestamp` or canonical `timestamp_iso` from the same
+  `GET /api/login/timestamp` challenge (rejects both / neither / non-canonical
+  ISO). Hosts no longer need an app-level rewrite before `login_client`.
+  Error codes: `LOGIN_TIMESTAMP_AMBIGUOUS`, `INVALID_LOGIN_TIMESTAMP`.
+
+## [9.17.3] — 2026-10-21
+
+### Note
+
+- Version number reserved/staged on npm but not publicly released; use **9.17.4**.
+
+## [9.17.2] — 2026-10-20
+
+### Fixed
+
+- **Login challenge max-age:** `validateTimestamp` again rejects challenges older
+  than `API_DEFAULT_OPTIONS.TIMESTAMP_MAX_AGE` (default 300s). Stale captured
+  `POST /api/login` bodies can no longer mint session JWTs indefinitely.
+  `verify_peer_rodit` passes the configured max age into the check.
+
+## [9.17.1] — 2026-10-20
+
+### Note
+
+- Version number reserved/staged on npm but not publicly released; use **9.17.2**.
+
 ## [9.17.0] — 2026-10-06
 
 ### Fixed

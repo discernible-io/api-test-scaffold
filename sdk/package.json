@@ -1,29 +1,42 @@
 {
   "name": "@rodit/rodit-auth-be",
-  "version": "9.17.0",
-  "description": "RODiT-based authentication system for Express.js applications",
+  "version": "11.0.0",
+  "description": "NEAR Passport / RODiT Express auth: agent login, JWT sessions, permissions, and signed webhooks without API keys",
   "main": "index.js",
+  "types": "index.d.ts",
   "exports": {
-    ".": "./index.js"
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.js"
+    }
   },
   "scripts": {
+    "test": "node --test test/*.test.js"
   },
   "keywords": [
+    "near",
+    "near-protocol",
+    "rodit",
+    "passport",
+    "ai-agents",
     "authentication",
     "express",
     "middleware",
     "jwt",
-    "rodit"
+    "webhooks",
+    "api-keys"
   ],
   "author": "Discernible IO",
-  "license": "UNLICENSED",
+  "license": "AGPL-3.0-only",
   "private": false,
   "files": [
     "index.js",
+    "index.d.ts",
     "lib/**/*",
     "services/**/*",
     "CHANGELOG.md",
-    "README.md"
+    "README.md",
+    "LICENSE"
   ],
   "dependencies": {
     "jose": "^5.6.3",
@@ -42,8 +55,7 @@
     "node-vault": "^0.10.0",
     "winston": "^3.0.0"
   },
-  "devDependencies": {
-  },
+  "devDependencies": {},
   "repository": {
     "type": "git",
     "url": "git+https://github.com/discernible-io/rodit-sdk.git",
@@ -57,6 +69,6 @@
     "access": "public"
   },
   "engines": {
-    "node": ">=18.0.0"
+    "node": ">=20"
   }
 }

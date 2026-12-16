@@ -133,6 +133,14 @@ function tryConsumeLoginNonce(identifier, nonce) {
 }
 
 /**
+ * Test-only helper: clear the login nonce replay cache between test cases.
+ * Never call from production code paths.
+ */
+function clearLoginNonceReplayCacheForTests() {
+  loginNonceReplayCache.clear();
+}
+
+/**
  * Host helper for GET /api/login/timestamp — issues timestamp + CSPRNG nonce.
  * Clients that understand nonce will bind it into the signature; older clients ignore it.
  *
@@ -148,17 +156,12 @@ async function createLoginTimestampChallenge() {
   };
 }
 
-/** Test/support: clear replay cache (does not affect production callers). */
-function clearLoginNonceReplayCacheForTests() {
-  loginNonceReplayCache.clear();
-}
-
 module.exports = {
   generateLoginNonce,
   normalizeOptionalLoginNonce,
   buildLoginSigningMessageBytes,
   tryConsumeLoginNonce,
-  createLoginTimestampChallenge,
   clearLoginNonceReplayCacheForTests,
+  createLoginTimestampChallenge,
   buildLoginNonceReplayKey,
 };

@@ -282,7 +282,13 @@ const FALLBACK_DEFAULTS = {
     },
   },
   NEAR_RPC_URL: "https://rpc.mainnet.fastnear.com",
+  // Outbound NEAR RPC deadline (ms). Coding standard: every RPC/HTTP/chain call has a deadline.
+  NEAR_RPC_TIMEOUT: 5000,
+  // Same-URL retries after HTTP 429 before trying the one alternate endpoint.
+  NEAR_RPC_429_MAX_RETRIES: 2,
   NEAR_CONTRACT_ID: "discernible-io.near",
+  // Public IdentyClaw API base for historic Passport key lookup (no JWT).
+  IDENTYCLAW_API_BASE: "https://api.identyclaw.com",
   SERVICE_NAME: "service-name-not-set",
   // Runtime environment.
   // Options: "main", "development", "test"
@@ -331,8 +337,14 @@ function get(pathStr, defaultValue) {
   return getResolved(pathStr, defaultValue).value;
 }
 
+/**
+ * Merged view of FALLBACK_DEFAULTS overlaid with host node-config (if present).
+ * Consumers: idclawserver-idc, lastcradle-be, slcbackend-slc startup config snapshots
+ * via `require('@rodit/rodit-auth-be').config.getAllMerged()`.
+ *
+ * @returns {Object}
+ */
 function getAllMerged() {
-  // Returns a merged view: node config (if any) overlaid onto fallbacks
   let merged = { ...FALLBACK_DEFAULTS };
   if (nodeConfig && typeof nodeConfig.util?.toObject === "function") {
     try {
@@ -422,6 +434,16 @@ const VALIDATION_RULES = {
     validate: (value) => {
       if (value && (value < 1000 || value > 60000)) {
         return 'NEAR_RPC_TIMEOUT should be between 1000-60000ms';
+      }
+      return null;
+    }
+  },
+  'NEAR_RPC_429_MAX_RETRIES': {
+    required: false,
+    type: 'number',
+    validate: (value) => {
+      if (value != null && (value < 0 || value > 5)) {
+        return 'NEAR_RPC_429_MAX_RETRIES should be between 0 and 5';
       }
       return null;
     }

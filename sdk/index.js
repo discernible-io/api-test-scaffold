@@ -33,7 +33,12 @@ const {
   isNonEmptyUrlClaim,
   isFederatedRoditLogin,
   validateFederatedLoginTarget,
+  parseRoditJwtDurationSeconds,
+  resolveSessionExpirationUnix,
+  resolveCredentialExpirationUnix,
 } = require('./lib/auth/tokenservice');
+
+const { authenticate_webhook } = require('./lib/auth/authentication');
 
 const validatepermissions = require('./lib/middleware/validatepermissionsmw');
 const { sessionManager } = require('./lib/auth/sessionmanager');
@@ -53,6 +58,18 @@ const { sendError, buildErrorResponse } = errorResponse;
 // Use the proper logger service
 const logger = require('./services/logger');
 // Avoid circular dependency - will require filecredentialsstore dynamically when needed
+
+/**
+ * Full-path glob for a permission key. `*` matches any sequence, including
+ * slashes. Every other character is literal, so a key cannot inject regex
+ * quantifiers. The match is anchored to the whole path.
+ * @param {string} wildcardPath
+ * @returns {RegExp}
+ */
+function permissionWildcardRegExp(wildcardPath) {
+  const escaped = String(wildcardPath).replace(/[.+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`^${escaped.replace(/\*/g, ".*")}$`);
+}
 
 function sessionFieldsFromJwt(token) {
   if (!token || typeof token !== "string") {
@@ -1162,7 +1179,7 @@ class RoditClient {
 
         switch (errorCode) {
           case 'LOGIN_CHALLENGE_TIMESTAMP_INVALID':
-            errorMessage += '\n→ [CLIENT REJECTED] The login challenge timestamp is invalid or too far in the future. Use timestamp and timestamp_iso from one GET /api/login/timestamp call and check your system clock.';
+            errorMessage += '\n→ [CLIENT REJECTED] The login challenge timestamp is invalid, too far in the future, or older than the allowed max age. Fetch a fresh timestamp and timestamp_iso from GET /api/login/timestamp and check your system clock.';
             break;
           case 'RODIT_NOT_FOUND':
             errorMessage += '\n→ [CLIENT REJECTED] The RODiT was not found on the blockchain. Verify the RODiT ID is correct.';
@@ -1648,12 +1665,10 @@ class RoditClient {
         return permission.startsWith('+');
       }
       
-      // If not explicitly listed, check for wildcard patterns
-      // This is a simplified implementation - could be enhanced with proper pattern matching
+      // Keys containing * are globs. Other characters stay literal.
       const wildcardPaths = Object.keys(methods).filter(p => p.includes('*'));
       for (const wildcardPath of wildcardPaths) {
-        const pattern = wildcardPath.replace('*', '.*');
-        const regex = new RegExp(pattern);
+        const regex = permissionWildcardRegExp(wildcardPath);
         if (regex.test(path)) {
           const permission = methods[wildcardPath];
           return permission.startsWith('+');
@@ -2006,6 +2021,10 @@ class RoditClient {
 
 // Import health check and retry functions
 const { healthCheckRPC, resolveHealthyNearRpcUrl, fetchWithRetry, NearRpcError } = require('./lib/blockchain/blockchainservice');
+const {
+  setExpressSessionStore,
+  configureStorageFromConfig
+} = require('./lib/auth/sessionmanager');
 
 // Export the RoditClient class and commonly used SDK components
 module.exports = {
@@ -2015,6 +2034,8 @@ module.exports = {
   stateManager,
   roditManager,
   sessionManager,
+  setExpressSessionStore,
+  configureStorageFromConfig,
   blockchainService,
   utils,
   config,
@@ -2040,10 +2061,20 @@ module.exports = {
   validateFederatedLoginTarget,
   validatepermissions,
   webhookHandler,
+  // Programmatic webhook verify (same crypto as webhook middleware)
+  authenticate_webhook,
+  // JWT session / credential duration helpers (same rules as token mint)
+  parseRoditJwtDurationSeconds,
+  resolveSessionExpirationUnix,
+  resolveCredentialExpirationUnix,
   // Webhook identity + session helpers (key travels with the webhook; trust is
   // established by binding the verified signer to a session opened at login)
   extractWebhookSignerKey: webhookHandler.extractWebhookSignerKey,
   extractWebhookSessionId: webhookHandler.extractWebhookSessionId,
+  // Webhook factory helpers (also on webhookHandler.*)
+  createWebhookHandler: webhookHandler.createWebhookHandler,
+  processWebhookEvent: webhookHandler.processWebhookEvent,
+  WebhookEventHandlerFactory: webhookHandler.WebhookEventHandlerFactory,
   versioningMiddleware,
   loggingmw,
   ratelimitmw,
@@ -2052,6 +2083,7 @@ module.exports = {
   VersionManager,
   // Blockchain service functions
   nearorg_rpc_timestamp: blockchainService.nearorg_rpc_timestamp,
+  api_fetchpublickeybytes: blockchainService.api_fetchpublickeybytes,
   NearRpcError,
   // Startup validation and health check functions
   validateConfig: config.validate,

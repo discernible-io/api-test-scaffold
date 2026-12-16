@@ -4,7 +4,23 @@ Node.js / Express SDK for RODiT-based mutual authentication, authorization, sess
 
 **npm:** [https://www.npmjs.com/package/@rodit/rodit-auth-be](https://www.npmjs.com/package/@rodit/rodit-auth-be)  
 **Monorepo:** [discernible-io/rodit-sdk](https://github.com/discernible-io/rodit-sdk) (this directory)  
-**Version:** 9.17.0 · **License:** Proprietary · **Author:** Discernible IO
+**Version:** 10.1.2 · **License:** AGPL-3.0-only · **Author:** Discernible IO · **Node:** >=20
+
+```bash
+npm install @rodit/rodit-auth-be
+```
+
+## What is RODiT?
+
+**RODiT** (Rich Online Digital Token) is a NEAR on-chain credential format. Each token carries metadata — API URL, permissioned routes, rate limits, webhook targets, JWT lifetime, geographic and CIDR constraints — signed by a service provider. APIs built on this SDK use that metadata to authenticate peers, mint JWTs, enforce permissions, and send signed webhooks.
+
+Typical stack:
+
+- **Server** — this package: Express middleware, `POST /api/login`, session manager, outbound webhooks.
+- **Browser / wallet client** — [`@rodit/rodit-auth-fe`](https://www.npmjs.com/package/@rodit/rodit-auth-fe): NEP-413 wallet login, JWT refresh, authenticated `fetch`.
+- **Agents & integrations** — OpenClaw / Hermes plugins, [`@rodit/hola-client`](https://www.npmjs.com/package/@rodit/hola-client), [`@rodit/verify-hola`](https://www.npmjs.com/package/@rodit/verify-hola), MCP discovery on live APIs.
+
+To build a new RODiT-powered API: `npm install @rodit/rodit-auth-be`, wire `RoditClient.create('server')`, expose `/api/login`, and protect routes with `authenticate` + `authorize`. Contest-oriented native/federated try-it path: monorepo [README](../README.md#try-it--nft-login-native--federated).
 
 ## Production deployments
 
@@ -12,17 +28,27 @@ This package is the server runtime behind RODiT-powered APIs, including:
 
 | Deployment | Role |
 |------------|------|
-| [api.identyclaw.com](https://api.identyclaw.com) | IdentyClaw platform API ([source: api-idc](https://github.com/discernible-io/api-idc)) |
+| [api.identyclaw.com](https://api.identyclaw.com) | IdentyClaw platform API ([source: api-idc](https://github.com/discernible-io/api-idc)) · [MCP](https://api.identyclaw.com/.well-known/mcp) |
 | [api.lastcradle.io](https://api.lastcradle.io) | Last Cradle family API |
-| Custom / federated APIs | Same SDK; sibling APIs in one token family support [federated login](#federated-login-same-family-different-api-url) |
+| Custom / federated APIs | Same SDK; sibling APIs in one token family support [federated login](#federated-login-same-family-different-api-url) · template [api-scaffold-federated-rodit-auth](https://github.com/discernible-io/api-scaffold-federated-rodit-auth) |
 
 Browser and wallet clients for these APIs use the companion package [`@rodit/rodit-auth-fe`](https://www.npmjs.com/package/@rodit/rodit-auth-fe).
 
-**Login `POST` /api/login:** Use **`accountid`** (or **`roditid`**), **`timestamp`**, and **`base64url_signature`**. Sign UTF-8 bytes of `identifier + timestamp_iso`, and reject deprecated keys such as **`signature`** and **`account_id`**. See [CHANGELOG.md](./CHANGELOG.md).
+### Related IdentyClaw stack
 
-**9.15.0:** Outbound `send_webhook` SSRF controls (private/metadata blocklist, `webhook_cidr` enforcement, DNS pin); login success exposes verified peer id as JSON `roditid` and `req.authenticatedRoditId`; optional `enforceRateLimitFromClaims()` for per-route claim quotas. See [CHANGELOG.md](./CHANGELOG.md).
+| Layer | Repo / URL |
+|-------|------------|
+| This SDK monorepo | [rodit-sdk](https://github.com/discernible-io/rodit-sdk) |
+| Deploy template | [identyclaw-agents](https://github.com/discernible-io/identyclaw-agents) |
+| OpenClaw plugins | [tools](https://github.com/discernible-io/openclaw-identyclaw-plugin), [A2A](https://github.com/discernible-io/openclaw-identyclaw-a2a-plugin), [webhooks](https://github.com/discernible-io/openclaw-identyclaw-webhooks-plugin) |
+| NEAR account CLI | [gennearaccount](https://github.com/discernible-io/gennearaccount) |
+| Product / mint | [discernible.io](https://www.discernible.io) · [purchase.identyclaw.com](https://purchase.identyclaw.com) |
 
-**9.13 federated login:** A client RODiT issued for API A can log into API B in the same SR/CR family via `login_server({ apiEndpoint })`. See [Federated login](#federated-login-same-family-different-api-url).
+**Login `POST /api/login`:** Use **`accountid`** or **`roditid`** (exactly one non-empty), exactly one of **`timestamp`** or **`timestamp_iso`**, a **`nonce`** (mandatory since **11.0.0**), and **`base64url_signature`**. Sign UTF-8 bytes of `identifier + timestamp_iso + nonce`. Reject deprecated keys such as **`signature`** and **`account_id`**. Challenges older than `API_DEFAULT_OPTIONS.TIMESTAMP_MAX_AGE` (default **300** seconds) are rejected; nonces are single-use and **required** — bodies without one are rejected `400 LOGIN_NONCE_REQUIRED`. See [CHANGELOG.md](./CHANGELOG.md) and [TODO-vegan-cramp-boots.md](./TODO-vegan-cramp-boots.md) (CC-0001 residual closed on the SDK side; hosts must wire the nonce into `GET /api/login/timestamp`).
+
+**Current release (11.x):** See [CHANGELOG.md](./CHANGELOG.md) for **11.0.0** (**BREAKING** — mandatory login nonce: `POST /api/login` rejects no-nonce bodies `400 LOGIN_NONCE_REQUIRED`; hosts wire `createLoginTimestampChallenge()` into the challenge route), **10.1.4** (docs: distinguishable webhook send failure outcomes), **10.1.3** (distinguishable webhook send failures — `causeCode` / `causeMessage` from the undici cause and `peerStatus` via `WEBHOOK_PEER_HTTP_ERROR` when the peer answered non-2xx), **10.1.2** (NEAR RPC same-URL 429 backoff before alternate), **10.1.1** (restored public barrel exports for webhook auth + JWT session/credential duration helpers; webhook factory helpers dual-exported at top level), **10.1.0** (`api_fetchpublickeybytes` historic Passport lookup), **10.0.5** (TypeScript entry types + package metadata), **10.0.4** (anchored permission globs in `isOperationPermitted`), **10.0.3** (AGPL-3.0-only), **10.0.2** (NEAR RPC deadlines + one logged alternate), **10.0.1** (dead-code scrub), **10.0.0** (JWT peer re-verification no longer re-applies login challenge max-age to `iat`).
+
+**Earlier:** Federated `login_server({ apiEndpoint })` (same SR/CR family), webhook SSRF controls, `enforceRateLimitFromClaims()` — also in [CHANGELOG.md](./CHANGELOG.md).
 
 ## Table of Contents
 
@@ -64,7 +90,7 @@ npm install @rodit/rodit-auth-be
 ```javascript
 const express = require('express');
 const { RoditClient } = require('@rodit/rodit-auth-be');
-const { setExpressSessionStore } = require('@rodit/rodit-auth-be/lib/auth/sessionmanager');
+const { setExpressSessionStore } = require('@rodit/rodit-auth-be');
 const { ulid } = require('ulid');
 const session = require('express-session');
 const SQLiteStore = require('connect-sqlite3')(session);
@@ -100,6 +126,14 @@ async function startServer() {
       roditClient.authenticateForLogout(req, res, next);
     const authorize = (req, res, next) => roditClient.authorize(req, res, next);
 
+    const { createLoginTimestampChallenge } = require('@rodit/rodit-auth-be');
+    app.get('/api/login/timestamp', async (req, res) => {
+      // Returns { timestamp, timestamp_iso, nonce }. MANDATORY since 11.0.0:
+      // the nonce MUST be returned (createLoginTimestampChallenge issues it);
+      // POST /api/login rejects bodies without it (400 LOGIN_NONCE_REQUIRED).
+      const challenge = await createLoginTimestampChallenge();
+      res.json({ ...challenge, requestId: req.requestId || ulid() });
+    });
     app.post('/api/login', (req, res) => {
       req.logAction = 'login-attempt';
       roditClient.login_client(req, res);
@@ -221,16 +255,16 @@ export NEAR_CONTRACT_ID=discernible-io.near
 **Application Configuration:**
 ```bash
 export NODE_ENV=main  # Environment: main, development, test
-export LOG_LEVEL=info       # Logging: error, warn, info, debug, trace
-export API_DEFAULT_OPTIONS_DB_PATH=/app/data/database.sqlite
+export LOG_LEVEL=info       # Logging: error, warn, info, debug
+# Optional host-only: API_DEFAULT_OPTIONS_DB_PATH (not an SDK FALLBACK_DEFAULTS key)
 ```
 
-**Session Configuration:**
+**Session Configuration** (SDK `FALLBACK_DEFAULTS` shown):
 ```bash
 export SESSION_STORAGE_TYPE=express-session  # Storage: memory, express, express-session
-export SESSION_CLEANUP_INTERVAL=3600000      # Cleanup interval in milliseconds (1 hour)
-export SESSION_TOKEN_RETENTION_PERIOD=604800 # Token retention in seconds (7 days)
-export SESSION_VALIDATION_CACHE_TTL=5000     # Cache TTL in milliseconds (5 seconds)
+export SESSION_CLEANUP_INTERVAL=500000       # milliseconds (SDK default)
+export SESSION_TOKEN_RETENTION_PERIOD=5000000
+export SESSION_VALIDATION_CACHE_TTL=5000     # Cache TTL in milliseconds
 ```
 
 **Logging Configuration:**
@@ -245,13 +279,16 @@ Create `config/default.json`:
 
 ```json
 {
-"NEAR_CONTRACT_ID": "discernible-io.near",
-"SERVICE_NAME": "your-service",
-"SECURITY_OPTIONS": {
-"SILENT_LOGIN_FAILURES": false,
-"SESSION_TTL_SECONDS": 5200
-"FALLBACK_JWT_DURATION": 3600
-}
+  "NEAR_CONTRACT_ID": "discernible-io.near",
+  "SERVICE_NAME": "your-service",
+  "API_DEFAULT_OPTIONS": {
+    "TIMESTAMP_MAX_AGE": 300
+  },
+  "SECURITY_OPTIONS": {
+    "SILENT_LOGIN_FAILURES": false,
+    "SESSION_TTL_SECONDS": 5200,
+    "FALLBACK_JWT_DURATION": 3600
+  }
 }
 ```
 
@@ -263,13 +300,14 @@ RODiT provides cryptographic mutual authentication using blockchain-verified ide
 
 #### Client Login Request
 
-For API login documentation, use **`accountid`** with HTTP `POST /api/login`. The signed payload is **`accountid + timestamp_iso`** (no separator).
+For API login documentation, use **`accountid`** or **`roditid`** with HTTP `POST /api/login`. Send **exactly one** of `timestamp` or `timestamp_iso` (both or neither → `LOGIN_TIMESTAMP_AMBIGUOUS` / `INVALID_LOGIN_TIMESTAMP`). The signed payload is **`identifier + timestamp_iso + nonce`** (no separators) — the `nonce` is **mandatory since 11.0.0** and must come from the same `GET /api/login/timestamp` challenge.
 
 | Field | Description |
 |-------|-------------|
-| `timestamp` | Recommended; Unix seconds from `GET /api/login/timestamp` |
-| `base64url_signature` | Ed25519 detached signature (base64url) over `accountid + timestamp_iso` |
-| `accountid` | 64-hex implicit NEAR account login identifier |
+| `timestamp` **or** `timestamp_iso` | Exactly one; from the same `GET /api/login/timestamp` challenge |
+| `base64url_signature` | Ed25519 detached signature (base64url) over the signing bytes above |
+| `accountid` or `roditid` | Exactly one non-empty login identifier |
+| `nonce` | **Required (11.0.0).** Bound into the signature; single-use in-process; missing → `400 LOGIN_NONCE_REQUIRED` |
 
 ```json
 {
@@ -283,12 +321,15 @@ Use **`base64url_signature`** in login payloads for API login examples.
 
 Rejected keys (HTTP 400, `LOGIN_PAYLOAD_DEPRECATED`): **`signature`** and **`account_id`**.
 
+Login challenges older than `API_DEFAULT_OPTIONS.TIMESTAMP_MAX_AGE` (default **300** s) fail with `LOGIN_CHALLENGE_TIMESTAMP_INVALID`. Bearer JWT re-verification does **not** re-apply that max-age to JWT `iat` (see CHANGELOG 10.0.0).
+
 #### Server Response
 
 ```json
 {
   "jwt_token": "<jwt-token>",
-  "requestId": "01HQXYZ123ABC"
+  "requestId": "01HQXYZ123ABC",
+  "roditid": "<verified-peer-token-id>"
 }
 ```
 
@@ -305,6 +346,8 @@ Rejected keys (HTTP 400, `LOGIN_PAYLOAD_DEPRECATED`): **`signature`** and **`acc
    same-API) and checks session status
 
 Security hardening in current implementation:
+- Login challenge max-age: `validateTimestamp` enforces `API_DEFAULT_OPTIONS.TIMESTAMP_MAX_AGE` (default 300 s).
+- **Mandatory login `nonce` (11.0.0):** bound into the signature and consumed once (`tryConsumeLoginNonce`). Bodies without a server-issued nonce are rejected `400 LOGIN_NONCE_REQUIRED` — hosts must wire `createLoginTimestampChallenge()` into `GET /api/login/timestamp`. Replay-matrix tests live in the [api-test-scaffold](https://github.com/discernible-io/api-test-scaffold) — see [TODO-vegan-cramp-boots.md](./TODO-vegan-cramp-boots.md).
 - JWT compact parts must be canonical base64url (non-canonical encodings are rejected).
 - Session registration is enforced during JWT validation (unknown/inactive/expired sessions are rejected).
 - Server session length defaults to `SECURITY_OPTIONS.SESSION_TTL_SECONDS` (5200 s); see [Session lifetime and TTL](#session-lifetime-and-ttl).
@@ -632,6 +675,8 @@ Values are strings: optional scope prefix (`+` / `-`) plus a numeric rate:
 
 `validatepermissions` / `authorize` checks allow/deny and sets `req.rateLimit` from the numeric part. That metadata is inert until you mount `enforceRateLimitFromClaims()` (see [Dynamic Rate Limiting](#dynamic-rate-limiting)).
 
+`authenticate` and `authorize` are separate. `authenticate` verifies the JWT (signature, session, expiry). `authorize` reads the verified caller's `permissioned_routes` and decides the route. Mount them in that order. `authorize` does not repeat signature verification.
+
 ### Permission Validation Middleware
 
 The `authorize` middleware validates that the authenticated user has permission to access the requested route:
@@ -675,8 +720,13 @@ module.exports = router
 
 ### Dynamic Permission Checking
 
+`RoditClient.isOperationPermitted(method, path)` is the local filter used before `request()` sends a bearer token. It returns `false` only when the loaded matrix has an explicit match whose value does not start with `+`. A missing matrix, an unlisted path, or a matcher error returns `true` so the call proceeds. The peer API still runs `authenticate` and `authorize`.
+
+A key that contains `*` is a full-path glob: every `*` matches any sequence, and every other character is literal. The match is anchored to the whole path.
+
 ```javascript
-// Check permissions programmatically
+// Client-side pre-check against this RoditClient's own permission matrix.
+// Incoming route protection is authenticate, then authorize — not this helper.
 const client = req.app.locals.roditClient
 const hasPermission = client.isOperationPermitted('POST', '/api/admin/users')
 if (!hasPermission) {
@@ -686,7 +736,6 @@ if (!hasPermission) {
     requestId: req.requestId
   })
 }
-// Proceed with operation
 ```
 
 ### Permission Validation in Client Token Minting
@@ -820,7 +869,7 @@ const express = require('express')
 const session = require('express-session')
 const SQLiteStore = require('connect-sqlite3')(session)
 const { RoditClient } = require('@rodit/rodit-auth-be')
-const { setExpressSessionStore } = require('@rodit/rodit-auth-be/lib/auth/sessionmanager')
+const { setExpressSessionStore } = require('@rodit/rodit-auth-be')
 // Configure BEFORE initializing RoditClient
 const sessionStore = new SQLiteStore({
   db: 'sessions.db',
@@ -845,7 +894,7 @@ npm install express-session connect-redis redis
 const session = require('express-session')
 const RedisStore = require('connect-redis').default
 const { createClient } = require('redis')
-const { setExpressSessionStore } = require('@rodit/rodit-auth-be/lib/auth/sessionmanager')
+const { setExpressSessionStore } = require('@rodit/rodit-auth-be')
 // Create Redis client
 const redisClient = createClient({
   url: process.env.REDIS_URL || 'redis://127.0.0.1:6379'
@@ -898,7 +947,7 @@ export SESSION_STORAGE_TYPE=express-session
 ```javascript
 const session = require('express-session')
 const SQLiteStore = require('connect-sqlite3')(session)
-const { setExpressSessionStore } = require('@rodit/rodit-auth-be/lib/auth/sessionmanager')
+const { setExpressSessionStore } = require('@rodit/rodit-auth-be')
 // Configure BEFORE initializing RoditClient
 const sessionStore = new SQLiteStore({
   db: 'sessions.db',
@@ -915,7 +964,7 @@ const client = await RoditClient.create('server')
 const session = require('express-session')
 const RedisStore = require('connect-redis').default
 const { createClient } = require('redis')
-const { setExpressSessionStore } = require('@rodit/rodit-auth-be/lib/auth/sessionmanager')
+const { setExpressSessionStore } = require('@rodit/rodit-auth-be')
 const redisClient = createClient({
   url: process.env.REDIS_URL || 'redis://127.0.0.1:6379'
 })
@@ -1071,14 +1120,14 @@ Controls environment-specific behavior and security settings:
 **Values:**
 - `main` - Main branch deploy (strict security, no error details)
 - `development` - Development branch deploy (relaxed security, detailed errors)
-- `test` - Testing environment (allows bypasses for automated testing)
+- `test` - Testing environment (webhook verification is relaxed so tests can run without a live signer session)
 
 **Default:** `development`
 
 **Controls:**
 - ✅ Error detail exposure in API responses
 - ✅ Peer public key requirement enforcement
-- ✅ Webhook verification bypass (test mode only)
+- ✅ Webhook verification bypass when `NODE_ENV=test`, so webhook handlers can be exercised without a live signer session. `NODE_ENV=main` still requires the session.
 - ✅ Security-critical behavior
 
 #### LOG_LEVEL - Logging Verbosity
@@ -1090,7 +1139,8 @@ Controls Winston logger verbosity independently from environment:
 - `warn` - Warnings and errors
 - `info` - Informational messages, warnings, and errors (recommended for main)
 - `debug` - Detailed debugging information
-- `trace` - Maximum verbosity with full traces
+
+(`trace` is not a valid `LOG_LEVEL` in the SDK validator.)
 
 **Default:** `info`
 
@@ -1183,7 +1233,7 @@ For development, credentials can be loaded from files:
 
 ```bash
 export RODIT_NEAR_CREDENTIALS_SOURCE=file
-export CREDENTIALS_FILE_PATH=./credentials/rodit-credentials.json
+export NEAR_CREDENTIALS_FILE_PATH=./credentials/rodit-credentials.json
 ```
 
 ### Accessing Configuration
@@ -1248,7 +1298,7 @@ export SERVICE_NAME=your-service-name
 export API_VERSION=1.0.0
 // Environment and logging
 export NODE_ENV=main               # main, development, test
-export LOG_LEVEL=info                # error, warn, info, debug, trace
+export LOG_LEVEL=info                # error, warn, info, debug
 ```
 
 #### Credentials and Authentication
@@ -1260,22 +1310,33 @@ export VAULT_ENDPOINT=https://vault.example.com
 export VAULT_ROLE_ID=your-role-id
 export VAULT_SECRET_ID=your-secret-id
 export VAULT_RODIT_KEYVALUE_PATH=secret/rodit
-export VAULT_TOKEN_TTL=3600
-// File-based credentials (development)
-export CREDENTIALS_FILEPATH=./credentials/rodit.json
+// File-based credentials (development) — read by filecredentialstoremw
+export NEAR_CREDENTIALS_FILE_PATH=./credentials/rodit.json
+// Env-based credentials when RODIT_NEAR_CREDENTIALS_SOURCE=env
+export NEAR_CREDENTIALS_JSON_B64=<base64-of-credentials-json>
 // NEAR blockchain
 export NEAR_CONTRACT_ID=discernible-io.near
 export NEAR_RPC_URL=https://rpc.mainnet.fastnear.com
+export NEAR_RPC_TIMEOUT=5000         # milliseconds (1000–60000); AbortController deadline per RPC POST
+export NEAR_RPC_429_MAX_RETRIES=2    # same-URL retries after HTTP 429 before the one alternate
 export NEAR_RPC_CACHE_TTL=5000       # milliseconds
 ```
 
+#### NEAR RPC deadlines and fallback
+
+Every outbound NEAR RPC POST uses `NEAR_RPC_TIMEOUT` (default **5000** ms from `FALLBACK_DEFAULTS`). On **HTTP 429**, the same URL is retried up to `NEAR_RPC_429_MAX_RETRIES` times (default **2**) with `Retry-After` or exponential backoff before any alternate. On timeout, network failure, exhausted 429 retries, or HTTP ≥500, the SDK tries **at most one** alternate URL: `FALLBACK_DEFAULTS.NEAR_RPC_URL` (`https://rpc.mainnet.fastnear.com`) when it differs from the configured primary. The switch is logged with cause fields (`operation`, `sourceId`, `result: source_error`, `resultText`).
+
+**Tip / historic block reads:** public FastNear is pruned (~1 day). Prefer an archival primary (e.g. `https://archival-rpc.mainnet.near.org`) when looking up older `blockHash` values; `@rodit/verify-signature --rpc` defaults tip checks to archival and disables pruned fallback for `get-block`. For IdentyClaw Passport state, set `NEAR_CONTRACT_ID=genaaaa-identyclaw-com.near`.
+
+Helpers (also on `blockchainService`): `fetchNearRpc`, `fetchWithDeadline`, `healthCheckRPC`, `resolveHealthyNearRpcUrl`. Exported name `fetchWithRetry` is a compatibility wrapper over the same primary → 429 backoff → one alternate path.
+
 #### Session Management
 ```bash
-// Session storage configuration
+# Session storage configuration (SDK FALLBACK_DEFAULTS shown; override as needed)
 export SESSION_STORAGE_TYPE=express-session     # memory, express, express-session
-export SESSION_CLEANUP_INTERVAL=3600000         # milliseconds (1 hour)
-export SESSION_TOKEN_RETENTION_PERIOD=604800    # seconds (7 days)
-export SESSION_VALIDATION_CACHE_TTL=5000        # milliseconds (5 seconds)
+export SESSION_CLEANUP_INTERVAL=500000          # milliseconds (SDK default)
+export SESSION_TOKEN_RETENTION_PERIOD=5000000   # SDK default (configsdk units)
+export SESSION_VALIDATION_CACHE_TTL=5000        # milliseconds
 ```
 
 #### Logging and Monitoring
@@ -1304,10 +1365,9 @@ export SECURITY_OPTIONS_SESSION_TTL_SECONDS=5200
 export SECURITY_OPTIONS_FALLBACK_JWT_DURATION=3600
 ```
 
-#### Database Configuration
-```bash
-export API_DEFAULT_OPTIONS_DB_PATH=/app/data/database.sqlite
-```
+#### Database Configuration (host app)
+
+`API_DEFAULT_OPTIONS.DB_PATH` / `API_DEFAULT_OPTIONS_DB_PATH` is **not** an SDK default. Hosts that use SQLite (or similar) for their own app data may set it via `node-config` / env; the SDK does not ship or require it.
 
 ## Logging & Monitoring
 
@@ -1317,29 +1377,29 @@ The SDK provides comprehensive structured logging:
 
 ```javascript
 const { logger } = require('@rodit/rodit-auth-be')
-// Basic logging
-logger.info('Operation completed', {
-  component: 'UserService',
-  operation: 'createUser',
-  userId: '123',
-  duration: 150
+// Prefer *WithContext on new call sites. createLogContext sets operation + sourceId.
+const ctx = logger.createLogContext('UserService', 'createUser', {
+  requestId: req.requestId,
+  userId: '123'
 })
-// Context-aware logging
+logger.infoWithContext('Operation completed', { ...ctx, duration: 150, result: 'success' })
 logger.infoWithContext('Request processed', {
   component: 'API',
+  operation: 'http.request',
+  sourceId: 'API',
   method: 'POST',
   path: '/api/users',
   requestId: req.requestId,
-  userId: req.user?.id,
   duration: Date.now() - req.startTime
 })
-// Error logging with metrics
+// warn/error should include operation, sourceId, result, and resultText or error.message
 logger.errorWithContext('Operation failed', {
   component: 'UserService',
   operation: 'createUser',
+  sourceId: 'UserService.createUser',
   requestId: req.requestId,
-  error: error.message,
-  stack: error.stack
+  result: 'error',
+  resultText: error.message
 }, error)
 ```
 
@@ -1357,7 +1417,7 @@ export LOG_LEVEL=info
 export SERVICE_NAME=clienttest-idc
 ```
 
-These are already mapped in `config/custom-environment-variables.json`, so container/CI env vars will flow into the app.
+Env vars map through the SDK `config` service (`services/configsdk.js`: dotted path → `UPPER_SNAKE`). Host apps may also mirror the same names in their own `node-config` `custom-environment-variables.json`; that file is **not** shipped with this package.
 
 #### How the SDK selects/configures the logger
 
@@ -1639,6 +1699,30 @@ await roditClient.sendAgentHook(payload, req)
 | `/webhook` | Default webhook endpoint | General event notifications |
 | `/hooks/wake` | Trigger immediate heartbeat | Enqueue system event for main session |
 | `/hooks/agent` | Run isolated agent task | Execute background tasks with optional reply to messaging channels |
+
+### Webhook Send Failure Outcomes (10.1.3+)
+
+A failed send returns `{ isValid: false, error: { ... } }` whose fields tell you
+**which side broke** — no more parsing `"fetch failed"` strings:
+
+| Peer state | Result |
+|---|---|
+| Peer unreachable (DNS, refused, timeout, TLS) | `code: "WEBHOOK_SEND_ERROR"` + `causeCode` / `causeMessage` from the undici cause (`ENOTFOUND`, `ECONNREFUSED`, `ETIMEDOUT`, `ERR_TLS_*`, …) |
+| Peer reachable, answered non-2xx | `code: "WEBHOOK_PEER_HTTP_ERROR"` + `peerStatus` / `peerStatusText` (the peer's real HTTP status) |
+| Delivered and accepted | `isValid: true` |
+
+```javascript
+const result = await roditClient.sendWakeHook(payload, req)
+if (!result.isValid) {
+  if (result.error.peerStatus) {
+    // Peer answered — e.g. 401 signature rejected, 404 wrong path
+    console.error(`peer responded ${result.error.peerStatus}`)
+  } else if (result.error.causeCode) {
+    // No connection — e.g. 'ENETUNREACH' means this host has no route out
+    console.error(`transport failed: ${result.error.causeCode}`)
+  }
+}
+```
 
 ### Webhook Error Handling
 
@@ -2132,7 +2216,7 @@ Handle Express login requests from clients. Validates RODiT credentials and issu
 app.post('/api/login', (req, res) => roditClient.login_client(req, res))
 ```
 
-**Request Body:** `accountid` or `roditid` (exactly one non-empty), `timestamp` (and/or `timestamp_iso`), and `base64url_signature` (or `roditid_base64url_signature`).
+**Request Body:** `accountid` or `roditid` (exactly one non-empty), exactly one of `timestamp` or `timestamp_iso`, `base64url_signature` (or `roditid_base64url_signature`), and the **mandatory** `nonce` from the same challenge (missing → `400 LOGIN_NONCE_REQUIRED` since 11.0.0).
 
 **On success:**
 - Sets `req.authenticatedRoditId` to the **verified** peer token id (`peer_rodit.token_id`) — do not use `req.body.roditid` for app hooks
@@ -2165,7 +2249,9 @@ app.post('/api/logout', authenticateLogout, (req, res) => {
 ```javascript
 {
   message: 'Logout successful',
-  terminationToken: '<jwt-token>',  // Short-lived token
+  sessionClosed: true,
+  sessionStatus: '<status>',
+  jwt_tokenInvalidated: true,
   requestId: '01HQXYZ...'
 }
 ```
@@ -2206,7 +2292,7 @@ const fed = await roditClient.login_server({
 });
 ```
 
-**Returns:** `Promise<Object>` - Authentication result with `jwt_token`, or `{ error, errorCode, failureReason, requestId }` on failure (`FEDERATED_ISSUER_MISSING` / `FEDERATED_ISSUER_MISMATCH` for MITM failures).
+**Returns:** `Promise<Object>` — on success via `RoditClient.login_server`: `{ success: true, jwt_token, sessionId }`. On MITM / federated failure: `{ error, errorCode, failureReason, requestId }` (`FEDERATED_ISSUER_MISSING` / `FEDERATED_ISSUER_MISMATCH`).
 
 ##### logout_server()
 
@@ -2251,7 +2337,9 @@ port: number
 
 ##### isOperationPermitted(method, path)
 
-Check if an operation is permitted based on token permissions.
+Local pre-check against this client's permission matrix, used by `request()` before the outbound call. Returns `false` only for an explicit match whose value does not start with `+`. A missing matrix or an unlisted path returns `true`. Incoming HTTP authorization is `authenticate` then `authorize`.
+
+Keys containing `*` are full-path globs. Each `*` matches any sequence; other characters are literal.
 
 ```javascript
 const hasPermission = roditClient.isOperationPermitted('POST', '/api/admin/users')
@@ -2430,42 +2518,61 @@ The SDK exports these components for direct use:
 ```javascript
 const {
   RoditClient,           // Main client class
-  logger,                // Logger instance
+  logger,                // Logger instance (createLogContext, *WithContext)
   stateManager,          // Authentication state manager
   roditManager,          // RODiT credential manager
   sessionManager,        // Session manager instance
-  blockchainService,     // Blockchain operations
+  blockchainService,     // Blockchain operations (includes fetchNearRpc)
   utils,                 // Utility functions
-  config,                // Configuration service
+  config,                // Configuration service (FALLBACK_DEFAULTS, get, validate)
   performanceService,    // Performance tracking
   authenticate_apicall,  // Authentication middleware
   authenticate_logout,   // Logout authentication middleware (expired-token tolerant)
   login_client,          // Login handler
   logout_client,         // Logout handler
+  refresh_client,        // Optional POST /api/refresh handler
   login_client_withnep413, // NEP-413 login
   login_portal,          // Portal authentication
   login_server,          // Outbound peer login
   logout_server,         // Server logout
+  createLoginTimestampChallenge, // { timestamp, timestamp_iso, nonce } for GET /api/login/timestamp
   validate_jwt_token_be, // JWT validation
   generate_jwt_token,    // JWT generation
+  parseRoditJwtDurationSeconds, // Parse metadata.jwt_duration with SDK fallback
+  resolveSessionExpirationUnix, // Session expiration policy (ttl/not_after/jwt_duration)
+  resolveCredentialExpirationUnix, // Access credential exp capped by session end
   normalizeUrlWithoutPort,     // URL compare helper (strip port)
   isNonEmptyUrlClaim,          // federated claim present & non-empty
   isFederatedRoditLogin,       // peer vs own subject URL differs
   validateFederatedLoginTarget, // client MITM check after JWT crypto
   validatepermissions,   // Permission middleware
   webhookHandler,        // Webhook handler
+  authenticate_webhook,  // Programmatic webhook signature/timestamp verification
+  createWebhookHandler,  // Top-level alias of webhookHandler.createWebhookHandler
+  processWebhookEvent,   // Top-level alias of webhookHandler.processWebhookEvent
+  WebhookEventHandlerFactory, // Top-level alias of webhookHandler.WebhookEventHandlerFactory
   versioningMiddleware,  // API versioning
   loggingmw,             // Logging middleware
   ratelimitmw,           // Rate limiting middleware
   enforceRateLimitFromClaims, // Consumes req.rateLimit from validatepermissions
   versionManager,        // Version manager
   VersionManager,        // Version manager class
-  nearorg_rpc_timestamp  // Blockchain RPC timestamp function
+  NearRpcError,          // NEAR RPC failure (HTTP / credits)
+  nearorg_rpc_timestamp, // Blockchain RPC timestamp
+  api_fetchpublickeybytes, // Historic Passport key via GET /api/publickey/rodit_token
+  healthCheckRPC,        // Probe one RPC URL with deadline
+  resolveHealthyNearRpcUrl, // Primary then one alternate health probe
+  fetchWithRetry,        // Compat: deadline + one alternate (not multi-retry)
+  setExpressSessionStore,      // Inject express-session Store before RoditClient.create
+  configureStorageFromConfig,  // Apply SESSION_STORAGE_TYPE from config
+  sendError,
+  buildErrorResponse,
+  errorResponse,
+  validateConfig,        // alias of config.validate
+  extractWebhookSignerKey,
+  extractWebhookSessionId,
+  services               // { logger, sendError, buildErrorResponse, errorResponse, utils, config, performanceService }
 } = require('@rodit/rodit-auth-be')
-// Note: Session storage configuration functions are available via:
-// const { setExpressSessionStore, configureStorageFromConfig,
-  // InMemorySessionStorage }
-// = require('@rodit/rodit-auth-be/lib/auth/sessionmanager');
 ```
 
 ### RODiT Token Metadata Fields
@@ -2799,7 +2906,7 @@ export VAULT_ROLE_ID=your-role-id
 export VAULT_SECRET_ID=your-secret-id
 // For file-based credentials (development)
 export RODIT_NEAR_CREDENTIALS_SOURCE=file
-export CREDENTIALS_FILE_PATH=./credentials/rodit-credentials.json
+export NEAR_CREDENTIALS_FILE_PATH=./credentials/rodit-credentials.json
 ```
 
 **Verify configuration:**
@@ -2917,7 +3024,7 @@ console.log('Logger transports:', transports.map(t => t.name))
 Enable debug logging for troubleshooting:
 
 ```bash
-export LOG_LEVEL=debug  # Use 'debug' or 'trace' for development mode
+export LOG_LEVEL=debug  # Use 'debug' for development troubleshooting
 ```
 
 This will provide detailed information about:

@@ -10,6 +10,7 @@ const {
   stateManager, 
   blockchainService,
   sendError,
+  ratelimitmw,
 } = require('../sdk');
 
 const tempClient = new RoditClient();
@@ -149,6 +150,12 @@ function validateStartupConfig() {
 
 // Initialize Express app
 const app = express();
+// The app runs behind the nginx sidecar, which appends the real peer to
+// X-Forwarded-For. Trust exactly one proxy hop so express-rate-limit keys
+// per client (req.ip) instead of bucketing all traffic under the proxy IP.
+// Edge limits for the public target surface remain nginx's job per
+// api-docs x-publicRateLimit ($remote_addr) — this is app-level defense in depth.
+app.set("trust proxy", 1);
 app.locals.webhookReceipts = [];
 
 // Log application startup
@@ -171,53 +178,11 @@ app.get('/health', (req, res) => {
   });
 });
 
-// Test endpoint for verifying logging functionality
-app.get('/api/test/logging', (req, res) => {
-  try {
-    // Test different log levels
-    logger.debug('This is a DEBUG level message', { test: 'debug', timestamp: new Date().toISOString() });
-    logger.info('This is an INFO level message', { test: 'info', timestamp: new Date().toISOString() });
-    logger.warn('This is a WARN level message', { test: 'warn', timestamp: new Date().toISOString() });
-    logger.error('This is an ERROR level message', { 
-      test: 'error', 
-      timestamp: new Date().toISOString(),
-      error: new Error('Test error with stack trace')
-    });
-
-    // Test structured logging with context
-    logger.infoWithContext('Structured log with context', {
-      component: 'logging-test',
-      requestId: req.requestId || 'none',
-      testData: {
-        string: 'test string',
-        number: 42,
-        boolean: true,
-        array: [1, 2, 3],
-        object: { key: 'value' }
-      }
-    });
-
-    res.json({
-      success: true,
-      message: 'Test logs generated successfully',
-      requestId: req.requestId,
-      timestamp: new Date().toISOString(),
-      environment: config.get("NODE_ENV")
-    });
-  } catch (error) {
-    logger.error('Error in logging test endpoint', { 
-      error: error.message, 
-      stack: error.stack,
-      requestId: req.requestId 
-    });
-    res.status(500).json({
-      success: false,
-      error: 'Failed to generate test logs',
-      message: error.message,
-      requestId: req.requestId
-    });
-  }
-});
+// NOTE: the public /api/test/logging diagnostic was removed (atelier
+// venue-gear-filth item 10): it emitted every log level plus a synthetic
+// Error with stack trace to unauthenticated callers and answered with the
+// legacy { success, error, message } 500 shape. Log-pipeline verification
+// happens through the logging suites instead.
 
 // Request context and performance monitoring middleware
 app.use((req, res, next) => {
@@ -295,6 +260,16 @@ const WEBHOOKPORT = config.get("API_DEFAULT_OPTIONS.WEBHOOKPORT");
 const webhookHandler = createWebhookHandler(stateManager);
 const webhookEndpoints = ["/webhook", "/hooks/wake", "/hooks/agent"];
 
+// Defense-in-depth rate limiting on the public webhook entry points, before
+// any SDK processing middleware (atelier venue-gear-filth item 11). Uses the
+// @rodit/rodit-auth-be ratelimitmw the rate-limiting / security suites expect:
+// express-rate-limit standard RateLimit-* headers and the RATE_LIMIT_EXCEEDED
+// 429 shape. Health/metrics paths are skipped by the SDK limiter itself.
+const publicRateLimiter = ratelimitmw(100, 15);
+for (const endpoint of webhookEndpoints) {
+  app.post(endpoint, publicRateLimiter);
+}
+
 // Apply webhook middleware to the app
 webhookHandler.applyMiddleware(app, express, { endpoints: webhookEndpoints });
 
@@ -320,9 +295,11 @@ function resolveWebhookEventError(eventError) {
   if (typeof eventError === "string" && WEBHOOK_EVENT_ERROR_RESPONSES[eventError]) {
     return WEBHOOK_EVENT_ERROR_RESPONSES[eventError];
   }
+  // Controlled response only: unrecognized errors (including raw SDK exception
+  // messages) must never be echoed to the client. Detail goes to logs instead.
   return {
     code: "WEBHOOK_PAYLOAD_ERROR",
-    message: typeof eventError === "string" ? eventError : "Invalid webhook payload",
+    message: "Invalid webhook payload",
   };
 }
 
@@ -343,6 +320,15 @@ async function handleIncomingWebhook(req, res) {
 
     if (event.error) {
       const { code, message } = resolveWebhookEventError(event.error);
+      logger.warn("Webhook payload rejected", {
+        ...logContext,
+        component: "WebhookHandler",
+        operation: "webhook.processEvent",
+        sourceId: "sdk/lib/middleware/webhookhandlermw.processWebhookEvent",
+        result: "failure",
+        resultText: typeof event.error === "string" ? event.error : "non-string webhook error",
+        responseCode: code,
+      });
       return sendError(res, {
         statusCode: 400,
         requestId,
@@ -381,6 +367,10 @@ async function handleIncomingWebhook(req, res) {
   } catch (error) {
     logger.error("Error processing webhook", {
       ...logContext,
+      component: "WebhookHandler",
+      operation: "webhook.processEvent",
+      sourceId: "src/app.js:handleIncomingWebhook",
+      result: "error",
       error: error.message,
       stack: error.stack
     });

@@ -28,6 +28,235 @@ const CONSTANTS = {
 function getNearRpcUrl() {
   return config.get("NEAR_RPC_URL");
 }
+
+const DEFAULT_NEAR_RPC_TIMEOUT_MS = 5000;
+const DEFAULT_NEAR_RPC_429_MAX_RETRIES = 2;
+const DEFAULT_NEAR_RPC_429_BASE_DELAY_MS = 1000;
+const DEFAULT_NEAR_RPC_429_MAX_DELAY_MS = 8000;
+
+function getNearRpcTimeoutMs() {
+  const raw = config.get("NEAR_RPC_TIMEOUT", DEFAULT_NEAR_RPC_TIMEOUT_MS);
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_NEAR_RPC_TIMEOUT_MS;
+}
+
+function getNearRpc429MaxRetries() {
+  const raw = config.get(
+    "NEAR_RPC_429_MAX_RETRIES",
+    DEFAULT_NEAR_RPC_429_MAX_RETRIES
+  );
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed) || parsed < 0) {
+    return DEFAULT_NEAR_RPC_429_MAX_RETRIES;
+  }
+  return Math.min(Math.floor(parsed), 5);
+}
+
+/** Alternate RPC URL from SDK defaults (allowed-fallback-standard: one primary + one alternate). */
+function getNearRpcAlternateUrl(primaryRpcUrl = getNearRpcUrl()) {
+  const alternate = config.FALLBACK_DEFAULTS?.NEAR_RPC_URL;
+  if (!alternate || alternate === primaryRpcUrl) {
+    return null;
+  }
+  return alternate;
+}
+
+function isRpcEndpointFailureStatus(status) {
+  return status === 429 || status >= 500;
+}
+
+function sleepMs(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * Delay before retrying the same URL after HTTP 429.
+ * Honors Retry-After (seconds) when present; otherwise exponential backoff.
+ */
+function nearRpc429DelayMs(response, attemptIndex) {
+  const retryAfter = response?.headers?.get?.("Retry-After");
+  if (retryAfter != null && String(retryAfter).trim() !== "") {
+    const asSeconds = Number(retryAfter);
+    if (Number.isFinite(asSeconds) && asSeconds >= 0) {
+      return Math.min(
+        asSeconds * 1000,
+        DEFAULT_NEAR_RPC_429_MAX_DELAY_MS
+      );
+    }
+  }
+  const exp =
+    DEFAULT_NEAR_RPC_429_BASE_DELAY_MS * Math.pow(2, Math.max(0, attemptIndex));
+  return Math.min(exp, DEFAULT_NEAR_RPC_429_MAX_DELAY_MS);
+}
+
+/**
+ * Fetch with an AbortController deadline. On expiry, throws AbortError.
+ * @param {string} url
+ * @param {RequestInit} options
+ * @param {number} timeoutMs
+ * @returns {Promise<Response>}
+ */
+async function fetchWithDeadline(url, options, timeoutMs) {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, {
+      ...options,
+      signal: controller.signal
+    });
+  } finally {
+    clearTimeout(timeoutId);
+  }
+}
+
+/**
+ * One NEAR RPC POST: configured primary with deadline, then at most one alternate.
+ * HTTP 429 on a URL is retried on the same endpoint (backoff / Retry-After) before
+ * switching. Logs the switch with cause fields (silent fallback forbidden).
+ *
+ * @param {object|string} jsonBody - JSON-RPC body object or already-stringified body
+ * @param {{ operation?: string, requestId?: string, primaryRpcUrl?: string, fallbackRpcUrl?: string|null, timeoutMs?: number, max429Retries?: number }} [options]
+ * @returns {Promise<Response>}
+ */
+async function fetchNearRpc(jsonBody, options = {}) {
+  const operation = options.operation || "near.rpc.fetch";
+  const requestId = options.requestId || ulid();
+  const primaryRpcUrl = options.primaryRpcUrl || getNearRpcUrl();
+  const fallbackRpcUrl =
+    options.fallbackRpcUrl !== undefined
+      ? options.fallbackRpcUrl
+      : getNearRpcAlternateUrl(primaryRpcUrl);
+  const timeoutMs = options.timeoutMs || getNearRpcTimeoutMs();
+  const max429Retries =
+    options.max429Retries !== undefined
+      ? Math.max(0, Number(options.max429Retries) || 0)
+      : getNearRpc429MaxRetries();
+  const body =
+    typeof jsonBody === "string" ? jsonBody : JSON.stringify(jsonBody);
+  const candidates = [...new Set([primaryRpcUrl, fallbackRpcUrl].filter(Boolean))];
+  let lastError = null;
+
+  for (let i = 0; i < candidates.length; i++) {
+    const rpcUrl = candidates[i];
+    const usingAlternate = i > 0;
+    let rateLimitAttempt = 0;
+
+    while (true) {
+      try {
+        const response = await fetchWithDeadline(
+          rpcUrl,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body
+          },
+          timeoutMs
+        );
+
+        if (response.status === 429 && rateLimitAttempt < max429Retries) {
+          const waitMs = nearRpc429DelayMs(response, rateLimitAttempt);
+          logger.warnWithContext("NEAR RPC rate-limited; retrying same endpoint", {
+            component: "BlockchainService",
+            operation,
+            sourceId: "BlockchainService.fetchNearRpc",
+            requestId,
+            result: "source_error",
+            resultText: `HTTP 429 from ${rpcUrl}; retry ${rateLimitAttempt + 1}/${max429Retries} after ${waitMs}ms`,
+            primaryRpcUrl,
+            failedRpcUrl: rpcUrl,
+            statusCode: 429,
+            retryAttempt: rateLimitAttempt + 1,
+            max429Retries,
+            waitMs
+          });
+          rateLimitAttempt += 1;
+          await sleepMs(waitMs);
+          continue;
+        }
+
+        if (isRpcEndpointFailureStatus(response.status) && i < candidates.length - 1) {
+          logger.warnWithContext("NEAR RPC primary endpoint failed; trying alternate", {
+            component: "BlockchainService",
+            operation,
+            sourceId: "BlockchainService.fetchNearRpc",
+            requestId,
+            result: "source_error",
+            resultText: `HTTP ${response.status} from ${rpcUrl}`,
+            primaryRpcUrl,
+            failedRpcUrl: rpcUrl,
+            alternateRpcUrl: candidates[i + 1],
+            statusCode: response.status,
+            rateLimitAttempts: rateLimitAttempt
+          });
+          lastError = new Error(`NEAR RPC HTTP ${response.status} from ${rpcUrl}`);
+          break;
+        }
+
+        if (usingAlternate) {
+          logger.warnWithContext("NEAR RPC using alternate endpoint", {
+            component: "BlockchainService",
+            operation,
+            sourceId: "BlockchainService.fetchNearRpc",
+            requestId,
+            result: "success",
+            resultText: `primary unavailable; using ${rpcUrl}`,
+            primaryRpcUrl,
+            selectedRpcUrl: rpcUrl
+          });
+        }
+
+        return response;
+      } catch (err) {
+        const timedOut = err && err.name === "AbortError";
+        const resultText = timedOut
+          ? `deadline expired after ${timeoutMs}ms`
+          : err instanceof Error
+            ? err.message
+            : String(err);
+
+        if (i < candidates.length - 1) {
+          logger.warnWithContext("NEAR RPC primary call failed; trying alternate", {
+            component: "BlockchainService",
+            operation,
+            sourceId: "BlockchainService.fetchNearRpc",
+            requestId,
+            result: "source_error",
+            resultText,
+            primaryRpcUrl,
+            failedRpcUrl: rpcUrl,
+            alternateRpcUrl: candidates[i + 1],
+            timedOut
+          });
+          lastError = err;
+          break;
+        }
+
+        logger.errorWithContext(
+          "NEAR RPC call failed",
+          {
+            component: "BlockchainService",
+            operation,
+            sourceId: "BlockchainService.fetchNearRpc",
+            requestId,
+            result: "source_error",
+            resultText,
+            rpcUrl,
+            timedOut
+          },
+          err instanceof Error ? err : null
+        );
+
+        if (timedOut) {
+          throw new Error(`NEAR RPC timed out after ${timeoutMs}ms (${rpcUrl})`);
+        }
+        throw err;
+      }
+    }
+  }
+
+  throw lastError || new Error("NEAR RPC call failed");
+}
+
 // Simple in-memory TTL cache for RPC results
 // Single TTL setting for all RPC caches (in milliseconds)
 // Default value is defined centrally in configsdk.FALLBACK_DEFAULTS
@@ -275,12 +504,10 @@ const PayloadNEP413Schema = {
       };
 
       const fetchStartTime = Date.now();
-      const response = await fetch(rpcUrl, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify(jsonData),
+      const response = await fetchNearRpc(jsonData, {
+        operation: "nearorg_rpc_timestamp",
+        requestId,
+        primaryRpcUrl: rpcUrl
       });
       const fetchDuration = Date.now() - fetchStartTime;
 
@@ -304,6 +531,10 @@ const PayloadNEP413Schema = {
           "HTTP error from blockchain RPC",
           {
             ...baseContext,
+            operation: "nearorg_rpc_timestamp",
+            sourceId: "BlockchainService.nearorg_rpc_timestamp",
+            result: "source_error",
+            resultText: `HTTP ${response.status}`,
             statusCode: response.status,
             statusText: response.statusText,
             duration
@@ -504,10 +735,9 @@ const PayloadNEP413Schema = {
       };
 
       const fetchStartTime = Date.now();
-      const response = await fetch(getNearRpcUrl(), {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(json_data),
+      const response = await fetchNearRpc(json_data, {
+        operation: "nearorg_rpc_tokenfromroditid",
+        requestId
       });
       const fetchDuration = Date.now() - fetchStartTime;
 
@@ -892,12 +1122,9 @@ const PayloadNEP413Schema = {
         }
       };
 
-      const response = await fetch(getNearRpcUrl(), {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify(jsonData),
+      const response = await fetchNearRpc(jsonData, {
+        operation: "nearorg_rpc_state",
+        requestId
       });
 
       const responseText = await response.json();
@@ -907,10 +1134,13 @@ const PayloadNEP413Schema = {
 
         logger.warnWithContext("Account does not exist in blockchain", {
           ...baseContext,
+          operation: "nearorg_rpc_state",
+          sourceId: "BlockchainService.nearorg_rpc_state",
           duration,
           needsFunding: true,
-          result: 'failure',
-          reason: 'Account does not exist in blockchain'
+          result: "failure",
+          resultText: "Account does not exist in blockchain",
+          reason: "Account does not exist in blockchain"
         });
 
         // Emit metrics for dashboards
@@ -1041,10 +1271,9 @@ const PayloadNEP413Schema = {
         rpcMethod: "rodit_tokens_for_owner"
       });
 
-      const response = await fetch(getNearRpcUrl(), {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(jsonData),
+      const response = await fetchNearRpc(jsonData, {
+        operation: "nearorg_rpc_tokensfromaccountid",
+        requestId
       });
 
       if (!response.ok) {
@@ -1067,6 +1296,10 @@ const PayloadNEP413Schema = {
           "HTTP error from blockchain RPC",
           {
             ...baseContext,
+            operation: "nearorg_rpc_tokensfromaccountid",
+            sourceId: "BlockchainService.nearorg_rpc_tokensfromaccountid",
+            result: "source_error",
+            resultText: `HTTP ${response.status}`,
             statusCode: response.status,
             duration,
             result: 'failure',
@@ -1481,114 +1714,6 @@ const PayloadNEP413Schema = {
     }
   }
 
-  async function nearorg_rpc_listpublicagents(limitsandcursor = {}) {
-    const { limit = 20, cursor } = limitsandcursor;
-    // Convert cursor to from_index for rodit_tokens method
-    const from_index = cursor ? cursor : null;
-    const requestId = ulid();
-    const startTime = Date.now();
-    const baseContext = createLogContext(
-      "BlockchainService",
-      "nearorg_rpc_listpublicagents",
-      {
-        requestId,
-        limit,
-        cursor
-      }
-    );
-    logger.debugWithContext("Fetching public agents list (using rodit_tokens)", baseContext);
-  try {
-    logger.debugWithContext("DEBUG: Entered try block", baseContext);
-    const args = { from_index, limit };
-    const argsBase64 = Buffer.from(JSON.stringify(args)).toString("base64");
-    const json_data = {
-      jsonrpc: "2.0",
-      id: CONSTANTS.NEAR_CONTRACT_ID,
-      method: "query",
-      params: {
-        request_type: "call_function",
-        finality: "final",
-        account_id: CONSTANTS.NEAR_CONTRACT_ID,
-        method_name: "rodit_tokens",
-        args_base64: argsBase64
-      }
-    };
-
-    const rpcStart = Date.now();
-    logger.debugWithContext("DEBUG: About to make fetch call", baseContext);
-    const response = await fetch(getNearRpcUrl(), {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(json_data)
-    });
-    const rpcDuration = Date.now() - rpcStart;
-
-    logger.debugWithContext("DEBUG: Fetch completed", { ...baseContext, status: response.status });
-    if (!response.ok) {
-      logger.metric("near_rpc_calls", rpcDuration, { result: "failure", method: "list_public_agents", status_code: response.status });
-      throw new Error(`HTTP error ${response.status}`);
-    }
-
-    logger.debugWithContext("DEBUG: About to parse JSON", baseContext);
-    const parsed = await response.json();
-    logger.debugWithContext("DEBUG: JSON parsed", baseContext);
-    logger.debugWithContext("DEBUG: Inspecting parsed response", {
-      ...baseContext,
-      parsedKeys: Object.keys(parsed),
-      hasResult: !!parsed.result,
-      resultKeys: parsed.result ? Object.keys(parsed.result) : null,
-      resultBase64Length: parsed.result?.result?.length || 0
-    });
-    const resultBase64 = parsed.result?.result;
-    if (!resultBase64) {
-      logger.debugWithContext("DEBUG: No resultBase64 found, returning empty list", {
-        ...baseContext,
-        fullParsedResponse: parsed
-      });
-      return { list_agents: [], nextCursor: null };
-    }
-
-    logger.debugWithContext("DEBUG: About to decode base64", baseContext);
-    const buf = Buffer.from(resultBase64, "base64");
-    const decoded = new TextDecoder().decode(buf);
-    logger.debugWithContext("DEBUG: About to parse payload JSON", baseContext);
-    const payload = JSON.parse(decoded);
-    logger.debugWithContext("DEBUG: Payload parsed successfully", baseContext);
-
-    const totalDuration = Date.now() - startTime;
-    logger.metric("near_rpc_calls", totalDuration, { result: "success", method: "list_public_agents" });
-  
-    // Log the complete response data (rodit_tokens)
-    logger.debugWithContext("Public agents list retrieved (rodit_tokens)", {
-      ...baseContext,
-      duration: totalDuration,
-      tokenCount: payload?.length || 0,
-      tokens: payload
-    });
-    
-    // Transform rodit_tokens response to match expected list_agents format
-    const transformedResponse = {
-      list_agents: payload || [],
-      nextCursor: payload && payload.length === limit ? (from_index || 0) + limit : null
-    };
-  
-    // Cache successful response
-    _cacheSet(cacheKey, transformedResponse, 30000); // 30 seconds for public agents list
-    return transformedResponse;
-  } catch (error) {
-    const duration = Date.now() - startTime;
-    logger.metric("near_rpc_errors", 1, { method: "list_public_agents" });
-    logErrorWithMetrics(
-      "Error listing public agents",
-      { ...baseContext, duration },
-      error,
-      "near_rpc_listpublicagents",
-      { result: "error", duration }
-    );
-    throw error;
-  }
-}
-
 /**
  * Fetches list of access keys for an account
  * @param {string} accountId
@@ -1608,9 +1733,23 @@ async function nearorg_rpc_accesskeys(accountId) {
   const json_data = {
     jsonrpc:"2.0", id:CONSTANTS.NEAR_CONTRACT_ID, method:"query", params:{request_type:"view_access_key_list", finality:"final", account_id:accountId}
   };
-  const response = await fetch(getNearRpcUrl(),{method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(json_data)});
+  const response = await fetchNearRpc(json_data, {
+    operation: "nearorg_rpc_accesskeys",
+    requestId
+  });
   const duration = Date.now() - startTime;
-  if(!response.ok){ logger.metric("near_rpc_calls", duration,{result:"failure",method:"view_access_key_list",status_code:response.status}); throw new Error(`HTTP ${response.status}`);} 
+  if(!response.ok){
+    logger.warnWithContext("NEAR RPC access-keys HTTP error", {
+      ...baseContext,
+      operation: "nearorg_rpc_accesskeys",
+      sourceId: "BlockchainService.nearorg_rpc_accesskeys",
+      result: "source_error",
+      resultText: `HTTP ${response.status}`,
+      statusCode: response.status
+    });
+    logger.metric("near_rpc_calls", duration,{result:"failure",method:"view_access_key_list",status_code:response.status});
+    throw new Error(`HTTP ${response.status}`);
+  }
   const parsed = await response.json();
   logger.metric("near_rpc_calls", duration,{result:"success",method:"view_access_key_list"});
   // Cache successful result
@@ -1637,9 +1776,23 @@ async function nearorg_rpc_rodit_owner(token_id){
   const args = { token_id };
   const argsBase64 = Buffer.from(JSON.stringify(args)).toString("base64");
   const json_data = {jsonrpc:"2.0", id:CONSTANTS.NEAR_CONTRACT_ID, method:"query", params:{request_type:"call_function", finality:"final", account_id:CONSTANTS.NEAR_CONTRACT_ID, method_name:"rodit_token_owner", args_base64:argsBase64 }};
-  const response = await fetch(getNearRpcUrl(),{method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(json_data)});
+  const response = await fetchNearRpc(json_data, {
+    operation: "nearorg_rpc_rodit_owner",
+    requestId
+  });
   const duration = Date.now()-startTime;
-  if(!response.ok){ logger.metric("near_rpc_calls",duration,{result:"failure",method:"rodit_token_owner",status_code:response.status}); throw new Error(`HTTP ${response.status}`);} 
+  if(!response.ok){
+    logger.warnWithContext("NEAR RPC rodit-owner HTTP error", {
+      ...baseContext,
+      operation: "nearorg_rpc_rodit_owner",
+      sourceId: "BlockchainService.nearorg_rpc_rodit_owner",
+      result: "source_error",
+      resultText: `HTTP ${response.status}`,
+      statusCode: response.status
+    });
+    logger.metric("near_rpc_calls",duration,{result:"failure",method:"rodit_token_owner",status_code:response.status});
+    throw new Error(`HTTP ${response.status}`);
+  }
   const parsed = await response.json();
   logger.metric("near_rpc_calls",duration,{result:"success",method:"rodit_token_owner"});
   if(parsed.result && parsed.result.result){ const buf = Buffer.from(parsed.result.result,"base64"); const value = JSON.parse(new TextDecoder().decode(buf)); _cacheSet(cacheKey, value, NEAR_RPC_CACHE_TTL); return value; }
@@ -1658,9 +1811,23 @@ async function nearorg_rpc_getnonce(token_id) {
   const args = { token_id };
   const argsBase64 = Buffer.from(JSON.stringify(args)).toString("base64");
   const json_data = {jsonrpc:"2.0", id:CONSTANTS.NEAR_CONTRACT_ID, method:"query", params:{request_type:"call_function", finality:"final", account_id:CONSTANTS.NEAR_CONTRACT_ID, method_name:"get_nonce", args_base64:argsBase64 }};
-  const response = await fetch(getNearRpcUrl(),{method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(json_data)});
+  const response = await fetchNearRpc(json_data, {
+    operation: "nearorg_rpc_getnonce",
+    requestId
+  });
   const duration = Date.now()-startTime;
-  if(!response.ok){ logger.metric("near_rpc_calls", duration,{result:"failure",method:"get_nonce",status_code:response.status}); throw new Error(`HTTP ${response.status}`);} 
+  if(!response.ok){
+    logger.warnWithContext("NEAR RPC get-nonce HTTP error", {
+      ...baseContext,
+      operation: "nearorg_rpc_getnonce",
+      sourceId: "BlockchainService.nearorg_rpc_getnonce",
+      result: "source_error",
+      resultText: `HTTP ${response.status}`,
+      statusCode: response.status
+    });
+    logger.metric("near_rpc_calls", duration,{result:"failure",method:"get_nonce",status_code:response.status});
+    throw new Error(`HTTP ${response.status}`);
+  }
   const parsed = await response.json();
   logger.metric("near_rpc_calls", duration,{result:"success",method:"get_nonce"});
   if(parsed.result && parsed.result.result){ return Buffer.from(parsed.result.result,"base64").toString(); }
@@ -1681,13 +1848,175 @@ async function nearorg_rpc_verifysignature(token_id, nonce, sig) {
   const args = { token_id, nonce, sig };
   const argsBase64 = Buffer.from(JSON.stringify(args)).toString("base64");
   const json_data = {jsonrpc:"2.0", id:CONSTANTS.NEAR_CONTRACT_ID, method:"query", params:{request_type:"call_function", finality:"final", account_id:CONSTANTS.NEAR_CONTRACT_ID, method_name:"verify_signature", args_base64:argsBase64 }};
-  const response = await fetch(getNearRpcUrl(),{method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(json_data)});
+  const response = await fetchNearRpc(json_data, {
+    operation: "nearorg_rpc_verifysignature",
+    requestId
+  });
   const duration = Date.now()-startTime;
-  if(!response.ok){ logger.metric("near_rpc_calls", duration,{result:"failure",method:"verify_signature",status_code:response.status}); throw new Error(`HTTP ${response.status}`);} 
+  if(!response.ok){
+    logger.warnWithContext("NEAR RPC verify-signature HTTP error", {
+      ...baseContext,
+      operation: "nearorg_rpc_verifysignature",
+      sourceId: "BlockchainService.nearorg_rpc_verifysignature",
+      result: "source_error",
+      resultText: `HTTP ${response.status}`,
+      statusCode: response.status
+    });
+    logger.metric("near_rpc_calls", duration,{result:"failure",method:"verify_signature",status_code:response.status});
+    throw new Error(`HTTP ${response.status}`);
+  }
   const parsed = await response.json();
   logger.metric("near_rpc_calls", duration,{result:"success",method:"verify_signature"});
   if(parsed.result && parsed.result.result){ return Buffer.from(parsed.result.result,"base64").toString() === 'true'; }
   return false;
+}
+
+const DEFAULT_IDENTYCLAW_API_BASE = "https://api.identyclaw.com";
+const HEX64 = /^[0-9a-f]{64}$/i;
+
+/**
+ * Resolve IdentyClaw API base for public HTTP helpers (no JWT).
+ * Config/env only (same pattern as NEAR_RPC_URL): IDENTYCLAW_API_BASE → default.
+ * @returns {string}
+ */
+function getIdentyclawApiBase() {
+  return String(
+    config.get("IDENTYCLAW_API_BASE", DEFAULT_IDENTYCLAW_API_BASE) ||
+      DEFAULT_IDENTYCLAW_API_BASE
+  ).replace(/\/$/, "");
+}
+
+/**
+ * Decode Passport Ed25519 public key from base64url `publicKey` or hex `owner_id`.
+ * @param {{ publicKey?: string, owner_id?: string }} body
+ * @returns {Uint8Array|null}
+ */
+function publicKeyBytesFromPublickeyBody(body) {
+  if (!body || typeof body !== "object") return null;
+  const pk = body.publicKey != null ? String(body.publicKey).trim() : "";
+  if (pk) {
+    try {
+      const s = pk.replace(/-/g, "+").replace(/_/g, "/");
+      const pad = s.length % 4 === 0 ? "" : "=".repeat(4 - (s.length % 4));
+      const bytes = new Uint8Array(Buffer.from(s + pad, "base64"));
+      if (bytes.length === 32) return bytes;
+    } catch {
+      /* fall through to owner_id */
+    }
+  }
+  const owner = body.owner_id != null ? String(body.owner_id).trim() : "";
+  if (HEX64.test(owner)) {
+    return new Uint8Array(Buffer.from(owner.toLowerCase(), "hex"));
+  }
+  return null;
+}
+
+/**
+ * Public Passport key lookup via IdentyClaw HTTP (historic when block_id set).
+ * Prefer NEAR RPC for current-key binds; use this for tip-aware / historic binds.
+ *
+ * @param {{ token_id: string, block_id?: string|number }} options
+ * @returns {Promise<{
+ *   token_id: string,
+ *   publicKey: string|null,
+ *   owner_id: string|null,
+ *   source: string|null,
+ *   txHash: string|null,
+ *   blockHeight: number|string|null,
+ *   cacheMiss: unknown,
+ *   publicKeyBytes: Uint8Array|null,
+ *   raw: object
+ * }>}
+ */
+async function api_fetchpublickeybytes(options = {}) {
+  const token_id = String(options.token_id || "")
+    .trim()
+    .toLowerCase();
+  if (!token_id) {
+    throw new Error("api_fetchpublickeybytes requires token_id");
+  }
+
+  const requestId = ulid();
+  const base = getIdentyclawApiBase();
+  const params = new URLSearchParams({ token_id });
+  if (options.block_id != null && String(options.block_id).trim() !== "") {
+    params.set("block_id", String(options.block_id).trim());
+  }
+  const url = `${base}/api/publickey/rodit_token?${params.toString()}`;
+  const timeoutMs = getNearRpcTimeoutMs();
+  const baseContext = createLogContext("BlockchainService", "api_fetchpublickeybytes", {
+    requestId,
+    token_id,
+    block_id: options.block_id != null ? String(options.block_id) : null,
+    apiBase: base,
+    operation: "api_fetchpublickeybytes",
+    sourceId: "BlockchainService.api_fetchpublickeybytes"
+  });
+
+  logger.debugWithContext("Fetching Passport public key via IdentyClaw API", baseContext);
+
+  let response;
+  try {
+    response = await fetchWithDeadline(
+      url,
+      {
+        method: "GET",
+        headers: { Accept: "application/json" }
+      },
+      timeoutMs
+    );
+  } catch (err) {
+    const message = err?.name === "AbortError"
+      ? `api_fetchpublickeybytes timed out after ${timeoutMs}ms`
+      : `api_fetchpublickeybytes network error: ${err?.message || String(err)}`;
+    logger.warnWithContext(message, {
+      ...baseContext,
+      result: "source_error",
+      resultText: message
+    });
+    throw new Error(message);
+  }
+
+  let body = null;
+  try {
+    body = await response.json();
+  } catch {
+    body = null;
+  }
+
+  if (!response.ok) {
+    const detail =
+      body?.error?.message ||
+      body?.message ||
+      `HTTP ${response.status}`;
+    const message = `api_fetchpublickeybytes failed: ${detail}`;
+    logger.warnWithContext(message, {
+      ...baseContext,
+      result: "source_error",
+      resultText: message,
+      statusCode: response.status
+    });
+    throw new Error(message);
+  }
+
+  const raw = body && typeof body === "object" ? body : {};
+  const publicKeyBytes = publicKeyBytesFromPublickeyBody(raw);
+  return {
+    token_id: raw.token_id || raw.tokenId || token_id,
+    publicKey: raw.publicKey != null ? String(raw.publicKey) : null,
+    owner_id: raw.owner_id != null ? String(raw.owner_id) : null,
+    source: raw.source != null ? String(raw.source) : null,
+    txHash: raw.txHash != null ? String(raw.txHash) : null,
+    blockHeight:
+      raw.blockHeight != null
+        ? raw.blockHeight
+        : raw.block_height != null
+          ? raw.block_height
+          : null,
+    cacheMiss: raw.cacheMiss != null ? raw.cacheMiss : raw.cache_miss ?? null,
+    publicKeyBytes,
+    raw
+  };
 }
 
 /**
@@ -1697,77 +2026,89 @@ async function nearorg_rpc_verifysignature(token_id, nonce, sig) {
  * @param {number} timeout - Timeout in milliseconds
  * @returns {Promise<boolean>} - True if healthy
  */
-async function healthCheckRPC(rpcUrl = getNearRpcUrl(), timeout = 5000) {
+async function healthCheckRPC(rpcUrl = getNearRpcUrl(), timeout = getNearRpcTimeoutMs()) {
   const requestId = ulid();
+  const timeoutMs = Number(timeout) > 0 ? Number(timeout) : getNearRpcTimeoutMs();
   const baseContext = createLogContext("BlockchainService", "healthCheckRPC", {
     requestId,
-    rpcUrl
+    rpcUrl,
+    operation: "healthCheckRPC",
+    sourceId: "BlockchainService.healthCheckRPC"
   });
-  
-  logger.info('Checking NEAR RPC health', baseContext);
-  
+
+  logger.infoWithContext("Checking NEAR RPC health", baseContext);
+
   try {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), timeout);
-    
     const startTime = Date.now();
-    const response = await fetch(rpcUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        jsonrpc: '2.0',
-        id: 'health-check',
-        method: 'status',
-        params: []
-      }),
-      signal: controller.signal
-    });
-    
-    clearTimeout(timeoutId);
+    // Probe a single explicit URL — no nested alternate (resolveHealthyNearRpcUrl iterates).
+    const response = await fetchWithDeadline(
+      rpcUrl,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: "health-check",
+          method: "status",
+          params: []
+        })
+      },
+      timeoutMs
+    );
     const duration = Date.now() - startTime;
-    
+
     if (response.status === 429) {
-      logger.error('RPC endpoint is already rate-limited', {
+      logger.errorWithContext("RPC endpoint is already rate-limited", {
         ...baseContext,
-        status: 429,
-        message: 'Consider using a dedicated RPC provider'
+        result: "source_error",
+        resultText: "HTTP 429 rate limited",
+        statusCode: 429
       });
-      throw new Error('NEAR RPC endpoint is rate-limited (429). Use a dedicated provider.');
+      throw new Error("NEAR RPC endpoint is rate-limited (429). Use a dedicated provider.");
     }
-    
+
     if (!response.ok) {
-      logger.error('RPC health check failed', {
+      logger.errorWithContext("RPC health check failed", {
         ...baseContext,
-        status: response.status,
+        result: "source_error",
+        resultText: `HTTP ${response.status}`,
+        statusCode: response.status,
         statusText: response.statusText
       });
       throw new Error(`RPC health check failed: ${response.status}`);
     }
-    
+
     const data = await response.json();
-    
-    logger.info('NEAR RPC is healthy', {
+
+    logger.infoWithContext("NEAR RPC is healthy", {
       ...baseContext,
+      operation: "healthCheckRPC",
+      result: "success",
       duration,
       chainId: data.result?.chain_id,
       syncStatus: data.result?.sync_info?.syncing
     });
-    
-    // Warn if response is slow
+
     if (duration > 2000) {
-      logger.warn('RPC response is slow', {
+      logger.warnWithContext("RPC response is slow", {
         ...baseContext,
+        result: "success",
+        resultText: `slow response ${duration}ms`,
         duration,
-        threshold: 2000,
-        recommendation: 'Consider using a faster RPC endpoint'
+        threshold: 2000
       });
     }
-    
+
     return true;
   } catch (err) {
-    if (err.name === 'AbortError') {
-      logger.error('RPC health check timed out', { ...baseContext, timeout });
-      throw new Error(`RPC health check timed out after ${timeout}ms`);
+    if (err && err.name === "AbortError") {
+      logger.errorWithContext("RPC health check timed out", {
+        ...baseContext,
+        result: "source_error",
+        resultText: `deadline expired after ${timeoutMs}ms`,
+        timedOut: true
+      });
+      throw new Error(`RPC health check timed out after ${timeoutMs}ms`);
     }
     throw err;
   }
@@ -1779,30 +2120,42 @@ async function healthCheckRPC(rpcUrl = getNearRpcUrl(), timeout = 5000) {
  */
 async function resolveHealthyNearRpcUrl(options = {}) {
   const primaryRpcUrl = options.primaryRpcUrl || config.get("NEAR_RPC_URL");
-  const fallbackRpcUrl = options.fallbackRpcUrl || config?.FALLBACK_DEFAULTS?.NEAR_RPC_URL;
-  const timeout = Number(options.timeout || config.get("NEAR_RPC_TIMEOUT") || 5000);
+  const fallbackRpcUrl =
+    options.fallbackRpcUrl !== undefined
+      ? options.fallbackRpcUrl
+      : getNearRpcAlternateUrl(primaryRpcUrl);
+  const timeout = Number(options.timeout || getNearRpcTimeoutMs());
   const candidates = [...new Set([primaryRpcUrl, fallbackRpcUrl].filter(Boolean))];
   const failures = [];
+  const requestId = ulid();
 
   for (const rpcUrl of candidates) {
     try {
       await healthCheckRPC(rpcUrl, timeout);
       if (rpcUrl !== primaryRpcUrl) {
-        logger.warn("Primary NEAR RPC unavailable; using SDK default fallback RPC", {
+        logger.warnWithContext("Primary NEAR RPC unavailable; using SDK default fallback RPC", {
           component: "BlockchainService",
-          method: "resolveHealthyNearRpcUrl",
+          operation: "resolveHealthyNearRpcUrl",
+          sourceId: "BlockchainService.resolveHealthyNearRpcUrl",
+          requestId,
+          result: "success",
+          resultText: `primary unavailable; using ${rpcUrl}`,
           primaryRpcUrl,
           selectedRpcUrl: rpcUrl
         });
       }
       return rpcUrl;
     } catch (err) {
-      failures.push({ rpcUrl, error: err instanceof Error ? err.message : String(err) });
-      logger.warn("NEAR RPC candidate failed health check", {
+      const resultText = err instanceof Error ? err.message : String(err);
+      failures.push({ rpcUrl, error: resultText });
+      logger.warnWithContext("NEAR RPC candidate failed health check", {
         component: "BlockchainService",
-        method: "resolveHealthyNearRpcUrl",
-        rpcUrl,
-        error: err instanceof Error ? err.message : String(err)
+        operation: "resolveHealthyNearRpcUrl",
+        sourceId: "BlockchainService.resolveHealthyNearRpcUrl",
+        requestId,
+        result: "source_error",
+        resultText,
+        rpcUrl
       });
     }
   }
@@ -1812,51 +2165,18 @@ async function resolveHealthyNearRpcUrl(options = {}) {
 }
 
 /**
- * Fetch with retry logic for handling rate limits and transient errors
- * @param {string} url - The URL to fetch
- * @param {object} options - Fetch options
- * @param {number} maxRetries - Maximum number of retries
- * @returns {Promise<Response>} - The response
+ * NEAR RPC fetch with deadline, same-URL 429 backoff, and one alternate
+ * (allowed-fallback-standard). Retained export name for callers.
+ *
+ * @param {string} url - Primary RPC URL
+ * @param {RequestInit} options - Fetch options (body used for the RPC POST)
+ * @returns {Promise<Response>}
  */
-async function fetchWithRetry(url, options, maxRetries = 3) {
-  const requestId = ulid();
-  const baseContext = createLogContext("BlockchainService", "fetchWithRetry", {
-    requestId,
-    maxRetries
+async function fetchWithRetry(url, options = {}) {
+  return fetchNearRpc(options.body ?? {}, {
+    operation: "fetchWithRetry",
+    primaryRpcUrl: url
   });
-  
-  for (let attempt = 0; attempt <= maxRetries; attempt++) {
-    try {
-      const response = await fetch(url, options);
-      
-      // If rate limited, retry with exponential backoff
-      if (response.status === 429 && attempt < maxRetries) {
-        const backoffMs = Math.min(1000 * Math.pow(2, attempt), 10000);
-        logger.warn(`Rate limited (429), retrying in ${backoffMs}ms...`, {
-          ...baseContext,
-          attempt: attempt + 1,
-          maxRetries,
-          backoffMs
-        });
-        await new Promise(resolve => setTimeout(resolve, backoffMs));
-        continue;
-      }
-      
-      return response;
-    } catch (err) {
-      if (attempt === maxRetries) throw err;
-      
-      const backoffMs = Math.min(1000 * Math.pow(2, attempt), 10000);
-      logger.warn(`RPC call failed, retrying in ${backoffMs}ms...`, {
-        ...baseContext,
-        attempt: attempt + 1,
-        maxRetries,
-        error: err.message,
-        backoffMs
-      });
-      await new Promise(resolve => setTimeout(resolve, backoffMs));
-    }
-  }
 }
 
 module.exports = {
@@ -1874,7 +2194,14 @@ module.exports = {
     nearorg_rpc_rodit_owner,
     nearorg_rpc_getnonce,
     nearorg_rpc_verifysignature,
+    api_fetchpublickeybytes,
+    getIdentyclawApiBase,
+    publicKeyBytesFromPublickeyBody,
     healthCheckRPC,
     resolveHealthyNearRpcUrl,
-    fetchWithRetry
+    fetchNearRpc,
+    fetchWithDeadline,
+    fetchWithRetry,
+    getNearRpcTimeoutMs,
+    getNearRpcAlternateUrl
 };

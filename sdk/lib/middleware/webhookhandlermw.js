@@ -10,7 +10,11 @@ const crypto = require("crypto");
 const https = require("https");
 const dns = require("dns").promises;
 const net = require("net");
-const { Agent } = require("undici");
+// Import fetch from the same undici that builds Agent. Node 26's global
+// fetch is undici 8 and rejects an undici-6 dispatcher (UND_ERR_INVALID_ARG
+// "invalid onError method") before any network I/O — see Node 26 / undici
+// handler API break. Same-package fetch keeps DNS pinning working.
+const { Agent, fetch: undiciFetch } = require("undici");
 const config = require('../../services/configsdk');
 const { isStrictEnvironment, getNodeEnv } = require('../../services/env');
 const logger = require("../../services/logger");
@@ -499,11 +503,11 @@ function createRawBodyParser(options = {}) {
         message: 'Only application/json is supported'
       });
     }
-    
+
     let data = '';
     let truncated = false;
     req.setEncoding('utf8');
-    
+
     req.on('data', (chunk) => {
       if (truncated) {
         return;
@@ -521,7 +525,7 @@ function createRawBodyParser(options = {}) {
       }
       data += chunk;
     });
-    
+
     req.on('end', () => {
       if (truncated || res.headersSent) {
         return;
@@ -1597,11 +1601,12 @@ async function resolveOutboundWebhookSessionId(options = {}, req = null) {
         });
       }
       
-      // Send webhook request
+      // Send webhook request (must use undici.fetch — not global fetch — so
+      // the pinned dispatcher is accepted on Node 26+).
       const fetchStartTime = Date.now();
       let response;
       try {
-        response = await fetch(formattedWebhookUrl, fetchOptions);
+        response = await undiciFetch(formattedWebhookUrl, fetchOptions);
       } finally {
         try {
           await undiciAgent.close();
@@ -1650,8 +1655,15 @@ async function resolveOutboundWebhookSessionId(options = {}, req = null) {
            status: response.status,
            event,
          });
-   
-         throw new Error(`HTTP error! status: ${response.status}`);
+  
+         // Distinguishable outcome: the peer gateway IS reachable and answered
+         // with a non-2xx status — carry the peer status on the error so callers
+         // can tell "peer responded 4xx/5xx" apart from "no connection".
+         const peerHttpError = new Error(`HTTP error! status: ${response.status}`);
+         peerHttpError.code = "WEBHOOK_PEER_HTTP_ERROR";
+         peerHttpError.peerStatus = response.status;
+         peerHttpError.peerStatusText = response.statusText || "";
+         throw peerHttpError;
        }
    
        await response.text();
@@ -1732,13 +1744,49 @@ async function resolveOutboundWebhookSessionId(options = {}, req = null) {
          error
        );
        
-       // Return error result with requestId for tracing
+       // Return error result with requestId for tracing.
+       // Surface the undici cause (err.cause: ENOTFOUND / ECONNREFUSED /
+       // ETIMEDOUT / TLS errors) and any peer HTTP status so callers get
+       // distinguishable outcomes: no connection vs peer answered non-2xx.
+       const cause = error && typeof error === "object" ? error.cause : undefined;
+       const isPeerHttp =
+         error &&
+         typeof error === "object" &&
+         (error.code === "WEBHOOK_PEER_HTTP_ERROR" || error.peerStatus != null);
+       // Transport failures: prefer undici err.cause.code. Peer HTTP answers
+       // already have their own top-level code — do not also stuff
+       // WEBHOOK_PEER_HTTP_ERROR into causeCode.
+       const causeCode = isPeerHttp
+         ? undefined
+         : (cause && typeof cause === "object" ? cause.code : undefined) ||
+           (error && typeof error === "object" && error.code !== "UNKNOWN_ERROR"
+             ? error.code
+             : undefined);
+       const causeMessage = isPeerHttp
+         ? undefined
+         : cause
+           ? cause instanceof Error
+             ? cause.message
+             : String(cause)
+           : undefined;
        return {
          isValid: false,
          error: {
-           code: "WEBHOOK_SEND_ERROR",
-           message: `Failed to send webhook: ${error.message}`,
+           code: isPeerHttp ? "WEBHOOK_PEER_HTTP_ERROR" : "WEBHOOK_SEND_ERROR",
+           message: isPeerHttp
+             ? `Peer webhook gateway responded ${error.peerStatus}`
+             : `Failed to send webhook: ${error.message}`,
            requestId,
+           ...(causeCode ? { causeCode } : {}),
+           ...(causeMessage ? { causeMessage } : {}),
+           ...(error && typeof error === "object" && error.peerStatus
+             ? {
+                 peerStatus: error.peerStatus,
+                 ...(error.peerStatusText
+                   ? { peerStatusText: error.peerStatusText }
+                   : {}),
+               }
+             : {}),
          },
        };
      }
