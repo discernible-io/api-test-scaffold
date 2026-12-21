@@ -1,6 +1,6 @@
 /**
- * Login challenge nonce helpers (optional additive field for POST /api/login).
- * When a nonce is present it is bound into the signed payload and single-use.
+ * Login challenge nonce helpers (mandatory field for POST /api/login since 11.0.0).
+ * The nonce is bound into the signed payload and is single-use.
  * Copyright (c) 2026 Discernible IO. All rights reserved.
  */
 
@@ -24,8 +24,9 @@ function generateLoginNonce() {
 }
 
 /**
- * Normalize optional login nonce from a request/challenge body.
- * Missing/empty → null (legacy timestamp-only login). Invalid → { error }.
+ * Normalize the login nonce from a request/challenge body.
+ * Missing/empty → null so the login handler can reject LOGIN_NONCE_REQUIRED.
+ * Invalid → { error }.
  *
  * @param {*} rawNonce
  * @returns {{ nonce: string|null, error?: string, errorCode?: string }}

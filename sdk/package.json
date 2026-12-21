@@ -1,6 +1,6 @@
 {
   "name": "@rodit/rodit-auth-be",
-  "version": "12.1.1",
+  "version": "13.0.0",
   "description": "NEAR Passport / RODiT Express auth: agent login, JWT sessions, permissions, and signed webhooks without API keys",
   "main": "index.js",
   "types": "index.d.ts",

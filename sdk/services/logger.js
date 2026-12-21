@@ -8,6 +8,19 @@ const config = require('./configsdk');
 
 const SERVICE_NAME = config.get("SERVICE_NAME");
 
+/** Lazy-load utils so logger ↔ utils stay acyclic at module init. */
+function sanitizeUtils() {
+  return require("./utils");
+}
+
+function sanitizeLogContext(obj, depth = 0) {
+  return sanitizeUtils().sanitizeLogContext(obj, depth);
+}
+
+function sanitizeWinstonInfo(info) {
+  return sanitizeUtils().sanitizeWinstonInfo(info);
+}
+
 // Custom format to standardize and enhance logs for monitoring
 const monitoringFormat = winston.format.combine(
   // Convert errors to serializable objects with proper stack traces
@@ -29,7 +42,7 @@ const monitoringFormat = winston.format.combine(
     info.context = info.context || {};
     // Add hostname for better filtering
     info.hostname = require('os').hostname();
-    return info;
+    return sanitizeWinstonInfo(info);
   })(),
   // Convert to JSON with proper spacing
   winston.format.json()
@@ -114,6 +127,7 @@ function attachHelpers(baseLogger) {
     };
   };
 
+  baseLogger.sanitizeLogContext = sanitizeLogContext;
 
   return baseLogger;
 }
@@ -149,6 +163,7 @@ const FORWARDED_METHODS = [
   'metric',
   'logErrorWithMetrics',
   'createLogContext',
+  'sanitizeLogContext',
 ];
 
 const facade = {

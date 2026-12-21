@@ -12,10 +12,6 @@ function rpcBytes(value) {
   return Array.from(Buffer.from(JSON.stringify(value), "utf8"));
 }
 
-function rpcBase64(value) {
-  return Buffer.from(JSON.stringify(value), "utf8").toString("base64");
-}
-
 function rpcResponse(payload) {
   const body = JSON.stringify(payload);
   return {
@@ -67,11 +63,6 @@ describe("RODiT identity cache split", () => {
           },
         });
       }
-      if (method === "rodit_token_owner") {
-        return rpcResponse({
-          result: { result: rpcBase64(owner) },
-        });
-      }
       throw new Error(`unexpected RPC ${method}`);
     };
 
@@ -89,7 +80,6 @@ describe("RODiT identity cache split", () => {
     const transferred = await blockchain.nearorg_rpc_tokenfromroditid("passportpassport");
     assert.equal(transferred.owner_id, "bob.near");
     assert.equal(transferred.metadata.jwt_duration, "3600");
-    assert.equal(calls.filter((m) => m === "rodit_token").length, 1);
-    assert.ok(calls.filter((m) => m === "rodit_token_owner").length >= 1);
+    assert.equal(calls.filter((m) => m === "rodit_token").length, 2);
   });
 });

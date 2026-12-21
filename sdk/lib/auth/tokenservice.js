@@ -577,8 +577,7 @@ function resolveCredentialExpirationUnix(now, sessionExpiration, own_rodit) {
 
       const signatureStart = Date.now();
       
-      // DEVELOPMENT ENVIRONMENT ONLY - Add detailed private key debugging before signing
-      logger.debugWithContext("PRIVATE KEY DEBUG - Before Signing", {
+      logger.debugWithContext("Private key format before signing", {
         ...baseContext,
         keyType: typeof own_rodit_bytes_private_key,
         isUint8Array: own_rodit_bytes_private_key instanceof Uint8Array,
@@ -587,11 +586,7 @@ function resolveCredentialExpirationUnix(now, sessionExpiration, own_rodit) {
         keyConstructor: own_rodit_bytes_private_key ? own_rodit_bytes_private_key.constructor.name : 'undefined',
         keyIsNull: own_rodit_bytes_private_key === null,
         keyIsNotDefined: own_rodit_bytes_private_key === undefined,
-        keySource: 'tokenservice.generate_jwt_token.before_signing',
-        // DEV ONLY - Show actual key bytes for debugging
-        keyFirstBytes: own_rodit_bytes_private_key && own_rodit_bytes_private_key.length > 0 ? 
-          Array.from(own_rodit_bytes_private_key.slice(0, 8)).map(b => b.toString(16).padStart(2, '0')).join(' ') : 'N/A',
-        dataToSign: roditidandtimestamp.toString('hex').substring(0, 50) + '...'
+        keySource: 'tokenservice.generate_jwt_token.before_signing'
       });
       
       // Check if the private key is a Uint8Array, which is required for nacl.sign.detached
@@ -608,9 +603,6 @@ function resolveCredentialExpirationUnix(now, sessionExpiration, own_rodit) {
           isBuffer: Buffer.isBuffer(own_rodit_bytes_private_key),
           keyLength: own_rodit_bytes_private_key ? own_rodit_bytes_private_key.length : 0,
           keyConstructor: own_rodit_bytes_private_key ? own_rodit_bytes_private_key.constructor.name : 'undefined',
-          // DEV ONLY - Show actual key representation for debugging
-          keyStringified: own_rodit_bytes_private_key ? 
-            JSON.stringify(own_rodit_bytes_private_key).substring(0, 100) + '...' : 'N/A',
           keySource: 'tokenservice.generate_jwt_token'
         };
         
@@ -627,10 +619,7 @@ function resolveCredentialExpirationUnix(now, sessionExpiration, own_rodit) {
             ...baseContext,
             convertedIsUint8Array: privateKeyToUse instanceof Uint8Array,
             convertedLength: privateKeyToUse.length,
-            originalLength: own_rodit_bytes_private_key.length,
-            // DEV ONLY - Show first few bytes to verify integrity
-            convertedFirstBytes: Array.from(privateKeyToUse.slice(0, 8)).map(b => b.toString(16).padStart(2, '0')).join(' '),
-            originalFirstBytes: Array.from(own_rodit_bytes_private_key.slice(0, 8)).map(b => b.toString(16).padStart(2, '0')).join(' ')
+            originalLength: own_rodit_bytes_private_key.length
           });
         } else if (typeof own_rodit_bytes_private_key === 'object' && own_rodit_bytes_private_key !== null) {
           // Try to recover from a JSON-serialized Uint8Array or similar object

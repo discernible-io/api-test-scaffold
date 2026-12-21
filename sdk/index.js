@@ -100,7 +100,7 @@ function sessionFieldsFromJwt(token) {
  * Provides a clean API for interacting with RODiT services
  * 
  * @example
- * const { RoditClient } = require('@rodit/rodit-sdk');
+ * const { RoditClient } = require('@rodit/rodit-auth-be');
  * const client = new RoditClient();
  * // Initialize the client
  * await client.init();
@@ -324,15 +324,6 @@ class RoditClient {
 
 
   /**
-   * Login client with NEP413
-   * @param {Object} credentials - NEP413 credentials
-   * @returns {Promise<Object>} Login result
-   */
-  async loginClientWithNEP413(credentials) {
-    return login_client_withnep413(credentials);
-  }
-
-  /**
    * Validate JWT token
    * @param {string} token - JWT token to validate
    * @param {Object} vtoptions - Validation vtoptions
@@ -471,7 +462,8 @@ class RoditClient {
   }
 
   /**
-   * Send webhook (backward compatibility alias)
+   * Send webhook to default /webhook endpoint.
+   * Host APIs call this name (`lastcradle-be`, federated scaffold).
    * @param {Object} data - Webhook payload object
    * @param {Object} [req] - Express request (for deriving peer webhook URL and headers)
    * @param {Object} [options] - Webhook options (sessionId, sessionRoditId)
@@ -1231,23 +1223,23 @@ class RoditClient {
   }
 
   /**
-   * Handle Express login request using account ID (for server-side API endpoints)
-   * Delegates to the authentication middleware's login_client_withaccountid function
+   * Handle Express NEP-413 login request (wallet / rodit-auth-fe).
+   * Delegates to the authentication middleware's login_client_withnep413 function.
    *
    * @param {Object} req - Express request object
    * @param {Object} res - Express response object
+   * @param {Object} [config_own_rodit] - Optional own RODiT configuration
    * @returns {Promise<void>}
    */
-  async login_client_withaccountid(req, res) {
-    logger.debug('Processing Express account login request', {
+  async login_client_withnep413(req, res, config_own_rodit = null) {
+    logger.debug('Processing Express NEP-413 login request', {
       component: 'RoditClient',
-      method: 'login_client_withaccountid',
+      method: 'login_client_withnep413',
       path: req.path,
       ip: req.ip
     });
 
-    // Delegate directly to the authentication middleware's account-based login function
-    return await login_client_withaccountid(req, res);
+    return await login_client_withnep413(req, res, config_own_rodit);
   }
 
   /**
@@ -1529,14 +1521,6 @@ class RoditClient {
   }
 
   /**
-   * Login to the RODiT API using NEAR account id (matches login_client_withaccountid on the peer).
-   *
-   * @param {Object} lsoptions - Login options
-   * @param {string} [lsoptions.accountId] - NEAR account id override
-   * @param {string} [lsoptions.loginPath] - Login path (default /api/login)
-   * @returns {Promise<Object>} Login result with token
-   */
-  /**
    * Login to SignPortal for token signing operations
    * 
    * @param {Object} config_own_rodit - RODiT configuration object
@@ -1608,9 +1592,12 @@ class RoditClient {
    * Logout from the RODiT API (for server-to-server usage)
    * Delegates to the authentication middleware's logout_server function
    * 
+   * @param {Object} [options]
+   * @param {string} [options.apiEndpoint] - API base that issued the session
+   * @param {string} [options.logoutPath] - Logout path (default /api/logout)
    * @returns {Promise<Object>} Logout result with termination token
    */
-  async logout_server() {
+  async logout_server(options = {}) {
     const requestId = ulid();
     const startTime = Date.now();
     
@@ -1636,14 +1623,23 @@ class RoditClient {
     }
     
     try {
-      // Delegate to the authentication middleware's logout_server function
-      const logoutResult = await logout_server(this.jwt_token);
+      const logoutBase =
+        options.apiEndpoint ||
+        this._sessionTokenBase ||
+        this.apiendpoint;
+      const logoutResult = await logout_server(this.jwt_token, {
+        ...options,
+        apiEndpoint: logoutBase || options.apiEndpoint,
+      });
       
       // Clear local session data if logout was successful
       if (logoutResult.success) {
         this.jwt_token = null;
         this.sessionId = null;
         this.clearSession();
+        if (logoutBase) {
+          await this._saveToken(logoutBase, null);
+        }
         
         const duration = Date.now() - startTime;
         logger.info('Server logout successful', {
@@ -1929,7 +1925,7 @@ class RoditClient {
         hasOwnRodit: !!(config_own_rodit && config_own_rodit.own_rodit),
         configType: typeof config_own_rodit,
         configKeys: config_own_rodit ? Object.keys(config_own_rodit) : null,
-        configStringified: config_own_rodit ? JSON.stringify(config_own_rodit, null, 2) : 'null'
+        hasPrivateKey: !!(config_own_rodit && config_own_rodit.own_rodit_bytes_private_key)
       });
       
       return config_own_rodit;
@@ -2239,37 +2235,6 @@ class RoditClient {
       event_type,
       callback_url: callbackUrl
     });
-  }
-  
-  /**
-   * Verify a webhook signature
-   * @param {string} payload - Webhook payload
-   * @param {string} signature - Webhook signature
-   * @param {number} timestamp - Webhook timestamp
-   * @returns {Promise<boolean>} True if signature is valid
-   */
-  async verifyWebhookSignature(payload, signature, timestamp) {
-    try {
-      // This is a placeholder - actual implementation would depend on the signature method
-      // used by the webhook sender
-      const crypto = require('crypto');
-      const hmac = crypto.createHmac('sha256', await this.getWebhookSecret());
-      
-      hmac.update(`${timestamp}.${payload}`);
-      const expectedSignature = hmac.digest('hex');
-      
-      return crypto.timingSafeEqual(
-        Buffer.from(expectedSignature, 'hex'),
-        Buffer.from(signature, 'hex')
-      );
-    } catch (error) {
-      logger.error('Failed to verify webhook signature', {
-        component: 'RoditClient',
-        method: 'verifyWebhookSignature',
-        error: error.message
-      });
-      return false;
-    }
   }
 }
 

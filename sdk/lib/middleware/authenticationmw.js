@@ -1918,7 +1918,8 @@ async function login_client(req, res) {
    * @param {Object} config_own_rodit - Configuration object containing own_rodit and other settings
  * @param {number} port - Optional port number for the portal URL
  * @param {Object} [options] - Optional settings
- * @param {number} [options.timestamp] - Unix seconds used for signature generation (if omitted, local current time is used)
+ * @param {number} [options.timestamp] - Unix seconds from GET /api/login/timestamp (if omitted, fetched from the portal)
+ * @param {string} [options.nonce] - Challenge nonce (if omitted, fetched with the timestamp)
  * @param {string} [options.accountId] - Explicit NEAR account for outbound login when token id absent
  * @param {string} [options.loginPath] - HTTP path (default /api/login)
    * @returns {Promise<Object>} Login result
@@ -2018,40 +2019,34 @@ async function login_portal(config_own_rodit, port, options = {}) {
         api_ep: apiendpoint,
       });
 
-      // Prepare authentication data using the same payload contract as login_client.
+      // Same challenge contract as login_server: fetch GET /api/login/timestamp
+      // from the portal (createLoginTimestampChallenge) unless the caller already
+      // supplied timestamp + nonce from that challenge.
       const roditid = normalizeOptionalLoginString(own_rodit?.token_id);
       const accountid = normalizeOptionalServerAccountId(options.accountId);
-      const timestamp = parseRequiredServerLoginTimestamp(options.timestamp)
-        ?? Math.floor(Date.now() / 1000);
+      const {
+        timestamp,
+        nonce,
+        error: timestampError,
+        errorCode: timestampErrorCode,
+      } = await resolveServerLoginTimestamp(apiendpoint, options);
       if (timestamp === null) {
         return {
-          error: "Missing or invalid options.timestamp",
-          errorCode: "INVALID_LOGIN_TIMESTAMP",
-          failureReason: "INVALID_LOGIN_TIMESTAMP",
+          error: timestampError || "Missing or invalid options.timestamp",
+          errorCode: timestampErrorCode || "INVALID_LOGIN_TIMESTAMP",
+          failureReason: timestampErrorCode || "INVALID_LOGIN_TIMESTAMP",
           requestId
         };
       }
-      const nonceResult = normalizeOptionalLoginNonce(options.nonce);
-      if (nonceResult.errorCode) {
-        return {
-          error: nonceResult.error,
-          errorCode: nonceResult.errorCode,
-          failureReason: nonceResult.errorCode,
-          requestId
-        };
-      }
-      if (!nonceResult.nonce) {
-        // 11.0.0 breaking: mandatory login nonce (CWE-294/307). Portal logins
-        // must pass the server-issued nonce from the same login challenge.
+      if (!nonce) {
         return {
           error:
-            "Login nonce required: fetch GET /api/login/timestamp and pass its nonce in options.nonce. Legacy no-nonce logins are rejected since @rodit/rodit-auth-be 11.0.0.",
+            "Login nonce required: fetch GET /api/login/timestamp (returns nonce beside timestamp/timestamp_iso), sign identifier + timestamp_iso + nonce, and send nonce in the login body. Legacy no-nonce logins are rejected since @rodit/rodit-auth-be 11.0.0.",
           errorCode: "LOGIN_NONCE_REQUIRED",
           failureReason: "LOGIN_NONCE_REQUIRED",
           requestId
         };
       }
-      const nonce = nonceResult.nonce;
 
       const hasRoditId = roditid.length > 0;
       const hasAccountId = accountid.length > 0;
@@ -2792,50 +2787,66 @@ async function login_portal(config_own_rodit, port, options = {}) {
 /**
  * Handle server logout - invalidates JWT token and closes session
  *
+ * Logout from a peer RODiT API. POSTs the path hosts mount on logout_client
+ * (default POST /api/logout). Pass options.apiEndpoint after a federated login.
+ *
  * @param {string} jwt_token - JWT token to invalidate
+ * @param {Object} [options]
+ * @param {string} [options.apiEndpoint] - API base that issued the session
+ * @param {string} [options.logoutPath] - Logout path (default /api/logout)
  * @returns {Promise<Object>} Logout result with termination token
  */
-async function logout_server(jwt_token) {
+async function logout_server(jwt_token, options = {}) {
   const requestId = ulid();
-  const startTime = Date.now();
-  
-  // 1. Validate JWT token parameter
+
   if (!jwt_token) {
     return { success: false, error: "No JWT token provided", requestId };
   }
 
-  // 2. Get API endpoint (same as login_server / account-based server login)
   const config_own_rodit = stateManager.getConfigOwnRodit();
-  const apiendpoint = config_own_rodit.own_rodit.metadata.subjectuniqueidentifier_url;
-  
-  // 3. Make fetch call to external server
-  const response = await fetch(apiendpoint + "/api/sessions/logout", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "Authorization": `Bearer ${jwt_token}`,
-      "User-Agent": "RODiT-SDK",
-    },
-    body: JSON.stringify({
-      reason: "User initiated logout"
-    }),
-  });
-
-  // 4. Handle response
-  if (!response.ok) {
-    return {
-      success: false,
-      error: `Logout request failed: ${response.status} ${response.statusText}`,
-      requestId
-    };
+  const apiendpoint =
+    options.apiEndpoint ||
+    config_own_rodit?.own_rodit?.metadata?.subjectuniqueidentifier_url;
+  if (!apiendpoint) {
+    return { success: false, error: "No API endpoint for logout", requestId };
   }
 
-  // 5. Return server response
-  const logoutData = await response.json();
-  return {
-    ...logoutData,
-    requestId
-  };
+  const logoutPath = options.logoutPath || "/api/logout";
+  const logoutUrl = buildLoginUrl(apiendpoint, logoutPath);
+
+  try {
+    const response = await fetch(logoutUrl, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${jwt_token}`,
+        "User-Agent": "RODiT-SDK",
+      },
+      body: JSON.stringify({
+        reason: "User initiated logout",
+      }),
+    });
+
+    if (!response.ok) {
+      return {
+        success: false,
+        error: `Logout request failed: ${response.status} ${response.statusText}`,
+        requestId,
+      };
+    }
+
+    const logoutData = await response.json();
+    return {
+      ...logoutData,
+      requestId,
+    };
+  } catch (error) {
+    return {
+      success: false,
+      error: `Logout request failed: ${error.message}`,
+      requestId,
+    };
+  }
 }
 
 

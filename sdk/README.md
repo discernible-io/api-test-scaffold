@@ -4,7 +4,7 @@ Node.js / Express SDK for RODiT-based mutual authentication, authorization, sess
 
 **npm:** [https://www.npmjs.com/package/@rodit/rodit-auth-be](https://www.npmjs.com/package/@rodit/rodit-auth-be)  
 **Monorepo:** [discernible-io/rodit-sdk](https://github.com/discernible-io/rodit-sdk) (this directory)  
-**Version:** 12.1.1 · **License:** AGPL-3.0-only · **Author:** Discernible IO · **Node:** >=20
+**Version:** 13.0.0 · **License:** AGPL-3.0-only · **Author:** Discernible IO · **Node:** >=20
 
 ```bash
 npm install @rodit/rodit-auth-be
@@ -46,7 +46,7 @@ Browser and wallet clients for these APIs use the companion package [`@rodit/rod
 
 **Login `POST /api/login`:** Use **`accountid`** or **`roditid`** (exactly one non-empty), exactly one of **`timestamp`** or **`timestamp_iso`**, a **`nonce`** (mandatory since **11.0.0**), and **`base64url_signature`**. Sign UTF-8 bytes of `identifier + timestamp_iso + nonce`. Reject deprecated keys such as **`signature`** and **`account_id`**. Challenges older than `API_DEFAULT_OPTIONS.TIMESTAMP_MAX_AGE` (default **300** seconds) are rejected; nonces are single-use and **required** — bodies without one are rejected `400 LOGIN_NONCE_REQUIRED`. See [CHANGELOG.md](./CHANGELOG.md) and [TODO-vegan-cramp-boots.md](./TODO-vegan-cramp-boots.md) (CC-0001 residual closed on the SDK side; hosts must wire the nonce into `GET /api/login/timestamp`).
 
-**Current release (12.x):** See [CHANGELOG.md](./CHANGELOG.md) for **12.1.1** (live owner lookup falls back to `rodit_token.owner_id` when the contract has no `rodit_token_owner` view), **12.1.0** (`request()` adopts `New-Token`; on 401 it re-reads `tokenStore`, else refresh/re-login once and retries; bearer RPC failures map to 503 `NEAR_RPC_UNAVAILABLE`), **12.0.0** (authenticate always renews server-side; RODiT metadata uses `NEAR_RODIT_CACHE_TTL` while owner and existence stay on `NEAR_RPC_CACHE_TTL`), **11.3.1** (`request(..., { fullResponse: true })` returns status/headers/body incl. text bodies without throwing on non-2xx; on 401 a newer session in the shared `tokenStore` is adopted before re-login), **11.3.0** (client sessions: `RoditClient.request()` adopts `New-Token`, re-logs into the requested gate on 401, takes a per-call `baseUrl`; optional `tokenStore` persists sessions across short-lived processes; `refreshToken()` endpoint fix), **11.1.0** (own-RODiT presence is now an explicit, detectable state: a missing own RODiT is logged at **error** with an `own_rodit_not_found_total` metric and the stored config is marked `configLevel: "partial"`; new `RoditClient.hasOwnRodit()` lets hosts decide at startup whether that is fatal or acceptable for signroot-only operation), **11.0.0** (**BREAKING** — mandatory login nonce: `POST /api/login` rejects no-nonce bodies `400 LOGIN_NONCE_REQUIRED`; hosts wire `createLoginTimestampChallenge()` into the challenge route), **10.1.4** (docs: distinguishable webhook send failure outcomes), **10.1.3** (distinguishable webhook send failures — `causeCode` / `causeMessage` from the undici cause and `peerStatus` via `WEBHOOK_PEER_HTTP_ERROR` when the peer answered non-2xx), **10.1.2** (NEAR RPC same-URL 429 backoff before alternate), **10.1.1** (restored public barrel exports for webhook auth + JWT session/credential duration helpers; webhook factory helpers dual-exported at top level), **10.1.0** (`api_fetchpublickeybytes` historic Passport lookup), **10.0.5** (TypeScript entry types + package metadata), **10.0.4** (anchored permission globs in `isOperationPermitted`), **10.0.3** (AGPL-3.0-only), **10.0.2** (NEAR RPC deadlines + one logged alternate), **10.0.1** (dead-code scrub), **10.0.0** (JWT peer re-verification no longer re-applies login challenge max-age to `iat`).
+**Current release (13.x):** See [CHANGELOG.md](./CHANGELOG.md) for **13.0.0** (**BREAKING** — removed leftover `login_client_withaccountid`, `verifyWebhookSignature`, and `loginClientWithNEP413`; account login is `login_client`; NEP-413 login is `login_client_withnep413`; webhook verify is `authenticate_webhook`; `send_webhook` stays for host APIs; `logout_server` POSTs `/api/logout`; secret log redaction), **12.1.2** (live owner lookup reads `rodit_token.owner_id` only), **12.1.1** (live owner lookup falls back to `rodit_token.owner_id` when the contract has no `rodit_token_owner` view), **12.1.0** (`request()` adopts `New-Token`; on 401 it re-reads `tokenStore`, else refresh/re-login once and retries; bearer RPC failures map to 503 `NEAR_RPC_UNAVAILABLE`), **12.0.0** (authenticate always renews server-side; RODiT metadata uses `NEAR_RODIT_CACHE_TTL` while owner and existence stay on `NEAR_RPC_CACHE_TTL`), **11.3.1** (`request(..., { fullResponse: true })` returns status/headers/body incl. text bodies without throwing on non-2xx; on 401 a newer session in the shared `tokenStore` is adopted before re-login), **11.3.0** (client sessions: `RoditClient.request()` adopts `New-Token`, re-logs into the requested gate on 401, takes a per-call `baseUrl`; optional `tokenStore` persists sessions across short-lived processes; `refreshToken()` endpoint fix), **11.1.0** (own-RODiT presence is now an explicit, detectable state: a missing own RODiT is logged at **error** with an `own_rodit_not_found_total` metric and the stored config is marked `configLevel: "partial"`; new `RoditClient.hasOwnRodit()` lets hosts decide at startup whether that is fatal or acceptable for signroot-only operation), **11.0.0** (**BREAKING** — mandatory login nonce: `POST /api/login` rejects no-nonce bodies `400 LOGIN_NONCE_REQUIRED`; hosts wire `createLoginTimestampChallenge()` into the challenge route), **10.1.4** (docs: distinguishable webhook send failure outcomes), **10.1.3** (distinguishable webhook send failures — `causeCode` / `causeMessage` from the undici cause and `peerStatus` via `WEBHOOK_PEER_HTTP_ERROR` when the peer answered non-2xx), **10.1.2** (NEAR RPC same-URL 429 backoff before alternate), **10.1.1** (restored public barrel exports for webhook auth + JWT session/credential duration helpers; webhook factory helpers dual-exported at top level), **10.1.0** (`api_fetchpublickeybytes` historic Passport lookup), **10.0.5** (TypeScript entry types + package metadata), **10.0.4** (anchored permission globs in `isOperationPermitted`), **10.0.3** (AGPL-3.0-only), **10.0.2** (NEAR RPC deadlines + one logged alternate), **10.0.1** (dead-code scrub), **10.0.0** (JWT peer re-verification no longer re-applies login challenge max-age to `iat`).
 
 **Earlier:** Federated `login_server({ apiEndpoint })` (same SR/CR family), webhook SSRF controls, `enforceRateLimitFromClaims()` — also in [CHANGELOG.md](./CHANGELOG.md).
 
@@ -2258,7 +2258,9 @@ app.post('/api/login', (req, res) => roditClient.login_client(req, res))
 }
 ```
 
-`login_client_withnep413` returns the same success shape (`jwt_token`, `requestId`, `roditid`) and also sets `req.authenticatedRoditId`.
+`login_client` accepts `accountid` or `roditid`. `login_client_withnep413` returns the same success shape (`jwt_token`, `requestId`, `roditid`) and also sets `req.authenticatedRoditId`.
+
+Programmatic webhook verification: `authenticate_webhook(payload, signatureHex, timestamp, senderPublicKeyBase64url)`. It uses Ed25519 over `payload + timestamp`.
 
 ##### logout_client(req, res)
 
@@ -2284,7 +2286,7 @@ app.post('/api/logout', authenticateLogout, (req, res) => {
 
 ##### login_portal(configObject, port)
 
-Authenticate to RODiT portal for server-to-server operations using account-based login payloads.
+Authenticate to a RODiT portal. Same login body as `login_server` / `login_client`. When `timestamp` and `nonce` are omitted, the client fetches the portal `GET /api/login/timestamp` challenge (`createLoginTimestampChallenge`).
 
 ```javascript
 const configObject = await roditClient.getConfigOwnRodit()
@@ -2322,7 +2324,7 @@ const fed = await roditClient.login_server({
 
 ##### logout_server()
 
-Logout from server-to-server session.
+Logout from the server-to-server session. POSTs `Authorization: Bearer` to the peer `POST /api/logout` handled by `logout_client`. After a federated `login_server({ apiEndpoint })`, logout targets that same API.
 
 ```javascript
 const result = await roditClient.logout_server()

@@ -2,6 +2,44 @@
 
 All notable changes to `@rodit/rodit-auth-be` are documented here.
 
+## [13.0.0] — 2026-12-21
+
+- **BREAKING — removed unused leftover methods.**
+  `RoditClient.login_client_withaccountid` is gone; account login is
+  `login_client` (`accountid` or `roditid`).
+  `RoditClient.verifyWebhookSignature` is gone; webhook verification is
+  `authenticate_webhook`.
+  `RoditClient.loginClientWithNEP413` is gone; NEP-413 login is
+  `login_client_withnep413(req, res, config_own_rodit)`.
+- **Kept live host interfaces.** `login_client_withnep413` remains the
+  barrel export used by SignSanctum, atelier, and Last Cradle for
+  `@rodit/rodit-auth-fe` wallet login. `RoditClient.send_webhook` remains
+  because Last Cradle and the federated scaffold call it.
+- **Logs no longer include private-key bytes or the full own-RODiT config.**
+  `services/utils.js` `sanitizeLogContext` / `sanitizeWinstonInfo` redact
+  secret field names and binary key material; the backend logger calls them.
+- **Types match the runtime login surface.** Barrel `login_client` /
+  `login_server` / `login_client_withnep413` signatures follow the
+  implementation, and `RoditClient` declares the Express and webhook
+  methods integrators actually call.
+- **Same-version connect pairs.** `logout_server` now POSTs `/api/logout`
+  (the host mount for `logout_client`) instead of `/api/sessions/logout`,
+  and `RoditClient.logout_server` targets the API that issued the current
+  session, including a federated `login_server({ apiEndpoint })`.
+  `login_portal` fetches `GET /api/login/timestamp` from the portal when
+  the caller omits the challenge, matching `login_server` → `login_client`.
+- **NEAR views stay on the Passport ABI.** Public-key fetch metrics now
+  label the real view `rodit_tokens_for_owner` instead of `rodit_lookup`.
+  Unused `get_nonce` / `verify_signature` RPC wrappers are removed; those
+  names are not on `api-docs/abi-contract.json`. An allowlist test fails
+  when a `method_name` drifts from that ABI.
+
+## [12.1.2] — 2026-12-21
+
+- **Live owner lookup reads `rodit_token.owner_id`.** A null `rodit_token`
+  still means the RODiT is gone. View/RPC failures throw `NearRpcError`
+  (bearer path: 503 `NEAR_RPC_UNAVAILABLE`).
+
 ## [12.1.1] — 2026-12-21
 
 - **Fix — live owner check no longer treats a missing `rodit_token_owner`

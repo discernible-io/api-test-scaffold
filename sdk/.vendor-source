@@ -1,7 +1,7 @@
-source: npm:@rodit/rodit-auth-be@12.1.1
-tarball: https://registry.npmjs.org/@rodit/rodit-auth-be/-/rodit-auth-be-12.1.1.tgz
-gitHead: 99cb01b309ef3b7449b8db1679cf04dcc6026b72
-github: https://github.com/discernible-io/rodit-sdk.git (main still 12.1.0 at that commit)
+source: npm:@rodit/rodit-auth-be@13.0.0
+tarball: https://registry.npmjs.org/@rodit/rodit-auth-be/-/rodit-auth-be-13.0.0.tgz
+gitHead: 4c179d17da673d5b7bb10c2198af6e44407b7613
+github: https://github.com/discernible-io/rodit-sdk.git
 path: rodit-auth-be
-version: 12.1.1
-synced: 2026-12-21T12:38:30Z
+version: 13.0.0
+synced: 2026-12-21T17:30:03Z

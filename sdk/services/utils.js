@@ -27,6 +27,77 @@ async function getJose() {
  */
 const RODIT_UNBOUNDED_DATE = "1970-01-01";
 
+/** Keys matching this pattern are replaced with [redacted] (nested objects recurse). */
+const SENSITIVE_KEY_RE =
+  /(password|secret|private[_-]?key|privatekey|signing[_-]?bytes|credential|mnemonic|authorization|cookie|api[_-]?key|bearer|keyFirstBytes|keyStringified|FirstBytes|configStringified|bytes_private)/i;
+
+function isBinary(value) {
+  return (
+    (typeof Buffer !== "undefined" && Buffer.isBuffer(value)) ||
+    value instanceof Uint8Array ||
+    (typeof ArrayBuffer !== "undefined" && ArrayBuffer.isView(value))
+  );
+}
+
+/**
+ * Returns a structure safe to attach to logs (redacts known sensitive field names).
+ * Binary key material is redacted even when the field name is generic.
+ * @param {any} obj
+ * @param {number} depth
+ * @returns {any}
+ */
+function sanitizeLogContext(obj, depth = 0) {
+  if (depth > 8) return "[max-depth]";
+  if (obj === null || obj === undefined) return obj;
+  if (typeof obj === "bigint") return obj.toString();
+  if (isBinary(obj)) return "[redacted]";
+  if (obj instanceof Error) {
+    return {
+      name: obj.name,
+      message: String(obj.message).slice(0, 500),
+    };
+  }
+  if (typeof obj !== "object") return obj;
+  if (Array.isArray(obj)) {
+    return obj.map((item) => sanitizeLogContext(item, depth + 1));
+  }
+  const out = {};
+  for (const [key, value] of Object.entries(obj)) {
+    if (SENSITIVE_KEY_RE.test(key)) {
+      out[key] = "[redacted]";
+      continue;
+    }
+    if (value !== null && typeof value === "object") {
+      out[key] = sanitizeLogContext(value, depth + 1);
+    } else {
+      out[key] = value;
+    }
+  }
+  return out;
+}
+
+/**
+ * In-place redaction of a winston log record. Leaves `level` and `message` intact.
+ * @param {object} info
+ * @returns {object}
+ */
+function sanitizeWinstonInfo(info) {
+  for (const key of Object.keys(info)) {
+    if (key === "level" || key === "message") continue;
+    if (SENSITIVE_KEY_RE.test(key)) {
+      info[key] = "[redacted]";
+      continue;
+    }
+    const value = info[key];
+    if (isBinary(value)) {
+      info[key] = "[redacted]";
+    } else if (value !== null && typeof value === "object") {
+      info[key] = sanitizeLogContext(value);
+    }
+  }
+  return info;
+}
+
 /**
  * True when a RODiT date field means "unbounded" (not a real calendar end/start).
  *
@@ -871,6 +942,8 @@ module.exports = {
   roditNotAfterUnixCap,
   ensureProtocol,
   publicKeyToImplicitId,
+  sanitizeLogContext,
+  sanitizeWinstonInfo,
   unixTimeToDateString,
   validateAndExtractCredentials,
   validateAndSetDate,

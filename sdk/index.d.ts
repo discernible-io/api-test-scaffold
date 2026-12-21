@@ -89,13 +89,14 @@ export interface JwtValidationResult {
 export declare class RoditClient {
   constructor(options?: RoditClientOptions);
   static create(role: "server" | "client" | "portal", options?: RoditClientOptions): Promise<RoditClient>;
+  static createTestInstance(options?: RoditClientOptions): Promise<RoditClient>;
 
   readonly authenticate: RequestHandler;
   readonly authenticateForLogout: RequestHandler;
   readonly authenticateForRefresh: RequestHandler;
   readonly authorize: RequestHandler;
 
-  init(): Promise<void>;
+  init(options?: RoditClientOptions): Promise<void>;
   request(
     method: string,
     path: string,
@@ -109,15 +110,37 @@ export declare class RoditClient {
   isTokenValid(): boolean;
   isAuthenticated(): Promise<boolean>;
   getSessionToken(): Promise<string | null | undefined>;
+  setSessionToken(token: string): Promise<void>;
   validateToken(token: string, options?: Record<string, unknown>): Promise<JwtValidationResult>;
   generateToken(payload: Record<string, unknown>, options?: Record<string, unknown>): Promise<string>;
-  loginClientWithNEP413(credentials: Record<string, unknown>): Promise<unknown>;
+  login_client(req: ExpressRequest, res: ExpressResponse): Promise<unknown>;
+  login_client_withnep413(
+    req: ExpressRequest,
+    res: ExpressResponse,
+    configOwnRodit?: Record<string, unknown> | null
+  ): Promise<unknown>;
+  logout_client(req: ExpressRequest, res: ExpressResponse): Promise<unknown>;
+  refresh_client(req: ExpressRequest, res: ExpressResponse): Promise<unknown>;
+  login_server(options?: Record<string, unknown>): Promise<unknown>;
+  login_portal(configOwnRodit: Record<string, unknown>, port: number, options?: Record<string, unknown>): Promise<unknown>;
+  logout_server(options?: Record<string, unknown>): Promise<unknown>;
   getClaimRateLimitMiddleware(): RequestHandler;
+  getRateLimitMiddleware(): RequestHandler;
+  getLoggingMiddleware(): RequestHandler;
+  getVersioningMiddleware(): RequestHandler;
   getConfig(): unknown;
+  getConfigOwnRodit(): Promise<unknown>;
   getStateManager(): unknown;
   getRoditManager(): unknown;
   getSessionManager(): unknown;
   getLogger(): unknown;
+  getBlockchainService(): unknown;
+  getWebhookHandler(): unknown;
+  getUtils(): unknown;
+  sendWebhook(data: unknown, req?: unknown, options?: Record<string, unknown>): Promise<unknown>;
+  send_webhook(data: unknown, req?: unknown, options?: Record<string, unknown>): Promise<unknown>;
+  registerWebhook(eventType: string, callbackUrl?: string): Promise<unknown>;
+  unregisterWebhook(eventType: string, callbackUrl?: string): Promise<unknown>;
   /**
    * True only when a real own RODiT token was found for the implicit account.
    * False when initialization fell back to the minimal/partial configuration.
@@ -130,17 +153,40 @@ export declare function createLoginTimestampChallenge(
 ): Promise<LoginTimestampChallenge> | LoginTimestampChallenge;
 
 export declare function login_client(
-  credentials: Record<string, unknown>,
-  options?: Record<string, unknown>
+  req: ExpressRequest,
+  res: ExpressResponse
 ): Promise<unknown>;
 
 export declare function login_server(
-  credentials: Record<string, unknown>,
+  configOwnRodit: Record<string, unknown>,
+  options?: Record<string, unknown>
+): Promise<unknown>;
+
+export declare function login_portal(
+  configOwnRodit: Record<string, unknown>,
+  port: number,
+  options?: Record<string, unknown>
+): Promise<unknown>;
+
+export declare function logout_client(
+  req: ExpressRequest,
+  res: ExpressResponse
+): Promise<unknown>;
+
+export declare function refresh_client(
+  req: ExpressRequest,
+  res: ExpressResponse
+): Promise<unknown>;
+
+export declare function logout_server(
+  jwtToken: string,
   options?: Record<string, unknown>
 ): Promise<unknown>;
 
 export declare function login_client_withnep413(
-  credentials: Record<string, unknown>
+  req: ExpressRequest,
+  res: ExpressResponse,
+  configOwnRodit?: Record<string, unknown> | null
 ): Promise<unknown>;
 
 export declare function validate_jwt_token_be(
