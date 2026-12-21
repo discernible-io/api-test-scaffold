@@ -305,6 +305,9 @@ function _normalizeRoditOwner(value) {
  * Overlay the live owner onto a metadata-cached RODiT. Login and bearer
  * checks share this single lookup path: metadata may be long-cached,
  * owner_id and existence always follow the short live TTL.
+ *
+ * A missing live owner means the token is gone. RPC / view failures throw
+ * NearRpcError so callers can map them to 503 instead of INVALID_TOKEN.
  */
 async function _roditWithLiveOwner(roditid, rodit, baseContext) {
   const liveOwner = _normalizeRoditOwner(await nearorg_rpc_rodit_owner(roditid));
@@ -319,6 +322,36 @@ async function _roditWithLiveOwner(roditid, rodit, baseContext) {
   }
   rodit.owner_id = liveOwner;
   return rodit;
+}
+
+function isMethodNotFoundError(errorField) {
+  const text = describeRpcError(errorField);
+  return /MethodNotFound/i.test(text);
+}
+
+function decodeViewJson(resultField) {
+  if (resultField == null) return undefined;
+  let bytes;
+  if (Array.isArray(resultField)) {
+    bytes = Buffer.from(resultField);
+  } else if (typeof resultField === "string") {
+    bytes = Buffer.from(resultField, "base64");
+  } else {
+    return undefined;
+  }
+  return JSON.parse(new TextDecoder().decode(bytes));
+}
+
+function decodeViewJsonOrThrow(resultField, status, label) {
+  try {
+    const decoded = decodeViewJson(resultField);
+    if (decoded === undefined && resultField != null) {
+      throw new Error("undecodable view result");
+    }
+    return decoded;
+  } catch (error) {
+    throw nearRpcFailure(status, `Failed to decode ${label}: ${error.message}`);
+  }
 }
 
 /** Coalesce concurrent NEAR block timestamp RPCs (same cache key). Avoids divergent "chain now" values in parallel login_server calls and intermittent RODIT_NOT_LIVE at validity boundaries. */
@@ -1825,8 +1858,68 @@ async function nearorg_rpc_accesskeys(accountId) {
   return parsed.result;
 }
 
+/** Set after the contract reports rodit_token_owner as MethodNotFound. */
+let _roditTokenOwnerViewUnsupported = false;
+
 /**
- * Fetches owner (account ID) of a RODiT token
+ * Read owner_id from rodit_token. Used when the contract has no
+ * rodit_token_owner view. Does not consult the metadata cache, so a
+ * live-owner overlay cannot recurse into itself.
+ *
+ * @param {string} token_id
+ * @param {object} baseContext
+ * @returns {Promise<string|null>}
+ */
+async function _ownerFromRoditTokenView(token_id, baseContext) {
+  const requestId = baseContext?.requestId || ulid();
+  const argsBase64 = Buffer.from(JSON.stringify({ token_id })).toString("base64");
+  const json_data = {
+    jsonrpc: "2.0",
+    id: CONSTANTS.NEAR_CONTRACT_ID,
+    method: "query",
+    params: {
+      request_type: "call_function",
+      finality: "final",
+      account_id: CONSTANTS.NEAR_CONTRACT_ID,
+      method_name: "rodit_token",
+      args_base64: argsBase64,
+    },
+  };
+  const response = await fetchNearRpc(json_data, {
+    operation: "nearorg_rpc_rodit_owner_fallback",
+    requestId,
+  });
+  if (!response.ok) {
+    throw nearRpcFailure(response.status, `HTTP ${response.status}`);
+  }
+  const parsed = await response.json();
+  if (parsed.error) {
+    throw nearRpcFailure(response.status, describeRpcError(parsed.error));
+  }
+  if (parsed.result && parsed.result.error) {
+    throw nearRpcFailure(
+      response.status,
+      `WASM execution error: ${describeRpcError(parsed.result.error)}`
+    );
+  }
+  if (!(parsed.result && parsed.result.result)) {
+    throw nearRpcFailure(response.status, "NEAR RPC rodit_token fallback returned no result");
+  }
+  const decoded = decodeViewJsonOrThrow(
+    parsed.result.result,
+    response.status,
+    "rodit_token"
+  );
+  if (decoded == null) return null;
+  return _normalizeRoditOwner(decoded.owner_id != null ? decoded.owner_id : decoded);
+}
+
+/**
+ * Fetches owner (account ID) of a RODiT token.
+ * Prefers the short `rodit_token_owner` view. Contracts that do not export
+ * that method fall back to `rodit_token.owner_id` so a MethodNotFound is
+ * never treated as "token does not exist".
+ *
  * @param {string} token_id
  */
 async function nearorg_rpc_rodit_owner(token_id){
@@ -1841,6 +1934,23 @@ async function nearorg_rpc_rodit_owner(token_id){
     logger.debugWithContext("Cache hit for RODiT owner", { ...baseContext });
     return cached;
   }
+
+  const cacheOwner = (value) => {
+    const owner = _normalizeRoditOwner(value);
+    if (owner) _cacheSet(cacheKey, owner, NEAR_RPC_CACHE_TTL);
+    return owner;
+  };
+
+  if (_roditTokenOwnerViewUnsupported) {
+    const owner = await _ownerFromRoditTokenView(token_id, baseContext);
+    logger.metric("near_rpc_calls", Date.now() - startTime, {
+      result: "success",
+      method: "rodit_token",
+      reason: "rodit_token_owner unsupported; owner fallback",
+    });
+    return cacheOwner(owner);
+  }
+
   const args = { token_id };
   const argsBase64 = Buffer.from(JSON.stringify(args)).toString("base64");
   const json_data = {jsonrpc:"2.0", id:CONSTANTS.NEAR_CONTRACT_ID, method:"query", params:{request_type:"call_function", finality:"final", account_id:CONSTANTS.NEAR_CONTRACT_ID, method_name:"rodit_token_owner", args_base64:argsBase64 }};
@@ -1862,9 +1972,52 @@ async function nearorg_rpc_rodit_owner(token_id){
     throw nearRpcFailure(response.status, `HTTP ${response.status}`);
   }
   const parsed = await response.json();
+  if (parsed.error) {
+    logger.metric("near_rpc_calls", duration, {
+      result: "failure",
+      method: "rodit_token_owner",
+      status_code: response.status,
+    });
+    throw nearRpcFailure(response.status, describeRpcError(parsed.error));
+  }
+  if (parsed.result && parsed.result.error) {
+    if (isMethodNotFoundError(parsed.result.error)) {
+      _roditTokenOwnerViewUnsupported = true;
+      logger.warnWithContext("rodit_token_owner view missing; falling back to rodit_token.owner_id", {
+        ...baseContext,
+        operation: "nearorg_rpc_rodit_owner",
+        sourceId: "BlockchainService.nearorg_rpc_rodit_owner",
+        result: "fallback",
+        resultText: describeRpcError(parsed.result.error),
+      });
+      const owner = await _ownerFromRoditTokenView(token_id, baseContext);
+      logger.metric("near_rpc_calls", Date.now() - startTime, {
+        result: "success",
+        method: "rodit_token",
+        reason: "rodit_token_owner MethodNotFound fallback",
+      });
+      return cacheOwner(owner);
+    }
+    logger.metric("near_rpc_calls", duration, {
+      result: "failure",
+      method: "rodit_token_owner",
+      status_code: response.status,
+    });
+    throw nearRpcFailure(
+      response.status,
+      `WASM execution error: ${describeRpcError(parsed.result.error)}`
+    );
+  }
   logger.metric("near_rpc_calls",duration,{result:"success",method:"rodit_token_owner"});
-  if(parsed.result && parsed.result.result){ const buf = Buffer.from(parsed.result.result,"base64"); const value = JSON.parse(new TextDecoder().decode(buf)); _cacheSet(cacheKey, value, NEAR_RPC_CACHE_TTL); return value; }
-  return null;
+  if (parsed.result && parsed.result.result) {
+    const value = decodeViewJsonOrThrow(
+      parsed.result.result,
+      response.status,
+      "rodit_token_owner"
+    );
+    return cacheOwner(value);
+  }
+  throw nearRpcFailure(response.status, "NEAR RPC rodit_token_owner returned no result");
 }
 
 /**

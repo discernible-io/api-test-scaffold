@@ -21,6 +21,9 @@ const loggingmw = tempClient.getLoggingMiddleware();
 // Import additional SDK services
 const config = require('../sdk/services/configsdk');
 const { verifyTlsConnectivity } = require('./utils/tls-check');
+const { installLoginBudget } = require('./test-modules/login-budget');
+
+installLoginBudget();
 
 function redactLokiOptionsForLog(options) {
   const safe = {

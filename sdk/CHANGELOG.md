@@ -2,6 +2,15 @@
 
 All notable changes to `@rodit/rodit-auth-be` are documented here.
 
+## [12.1.1] — 2026-12-21
+
+- **Fix — live owner check no longer treats a missing `rodit_token_owner`
+  view as a missing RODiT.** Contracts that do not export that method
+  answer `MethodNotFound`; 12.0/12.1 turned that into `null` and the
+  metadata-cache overlay then replaced a live token with an empty RODiT.
+  Owner lookup now falls back to `rodit_token.owner_id`. Other view/RPC
+  failures throw `NearRpcError` (bearer path: 503 `NEAR_RPC_UNAVAILABLE`).
+
 ## [12.1.0] — 2026-12-21
 
 Restore SDK-owned 401 re-login. Routine renewal stays server `New-Token`.

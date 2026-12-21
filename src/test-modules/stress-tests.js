@@ -235,32 +235,51 @@ async function testBurstStress(apiEndpoint, logContext = {}) {
         pipelining: 1,
       });
 
+      const completed = Number(result.requests?.total) || 0;
       results.push({
         phase: phase.name,
         concurrency: phase.concurrency,
-        requests: result.requests.total,
+        requests: completed,
         p95: result.latency.p95,
         p99: result.latency.p99,
         errors: result.errors,
         timeouts: result.timeouts,
-        error_rate: (result.errors / result.requests.total) * 100,
-        timeout_rate: (result.timeouts / result.requests.total) * 100,
+        non2xx: result.non2xx,
+        statusCodeStats: result.statusCodeStats || {},
+        error_rate: completed > 0 ? (result.errors / completed) * 100 : 100,
+        timeout_rate: completed > 0 ? (result.timeouts / completed) * 100 : 100,
       });
     }
 
     const rampupResult = results[1];
     const sustainResult = results[2];
 
-    const passed =
-      rampupResult.timeout_rate < 5 &&
-      sustainResult.timeout_rate < 5 &&
-      rampupResult.error_rate < 2 &&
-      sustainResult.error_rate < 2 &&
-      sustainResult.p99 < 2000;
+    const failures = [];
+    if (!(rampupResult.timeout_rate < 5)) {
+      failures.push(`ramp-up timeout_rate ${rampupResult.timeout_rate}%`);
+    }
+    if (!(sustainResult.timeout_rate < 5)) {
+      failures.push(`sustain timeout_rate ${sustainResult.timeout_rate}%`);
+    }
+    if (!(rampupResult.error_rate < 2)) {
+      failures.push(`ramp-up error_rate ${rampupResult.error_rate}%`);
+    }
+    if (!(sustainResult.error_rate < 2)) {
+      failures.push(`sustain error_rate ${sustainResult.error_rate}%`);
+    }
+    if (!(sustainResult.p99 < 2000)) {
+      failures.push(`sustain p99 ${sustainResult.p99}ms`);
+    }
+    if (sustainResult.requests === 0) {
+      failures.push("sustain completed 0 requests");
+    }
+
+    const passed = failures.length === 0;
 
     return {
       testName,
       passed,
+      error: passed ? undefined : failures.join("; "),
       results,
       totalTests: phases.length,
       passedTests: results.filter((r) => r.p99 < 2000 && r.error_rate < 2).length,

@@ -636,7 +636,8 @@ async function testDemoProofsInvalidDestinatary(apiEndpoint) {
   });
 
   try {
-    const invalid = ["mundo", "MUNDO", "bad-dest!", "TOOLONGDESTIN", "123"];
+    // Swagger pattern ^[A-Za-z]{1,12}$; reject digits, punctuation, and length > 12.
+    const invalid = ["bad-dest!", "TOOLONGDESTIN", "123"];
     for (const destinatary of invalid) {
       const probe = await probeHttpRejection(
         apiEndpoint,
@@ -938,6 +939,19 @@ async function testHolaDropAuthAndEmptyTake(apiEndpoint) {
     // Authenticated take with empty drop box
     const client = await getRoditClientForTest();
     try {
+      const loginResult = await client.login_server();
+      if (!loginResult?.jwt_token) {
+        return captureTestData(
+          testName,
+          MODULE,
+          {
+            passed: false,
+            error: loginResult?.error || "login_server did not return jwt_token for empty take",
+            details: testData.probes,
+          },
+          testData,
+        );
+      }
       await client.request("POST", "/api/hola/drop/take", {});
       return captureTestData(
         testName,

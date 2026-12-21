@@ -717,8 +717,13 @@ const comprehensiveAuthenticationTests = {
 
     // Mutate only this client's isolated AuthStateManager — never the process singleton.
     await client.stateManager.setConfigOwnRodit(modified);
+    const accountId =
+      modified?.near_account_id ||
+      modified?.implicit_account_id ||
+      modified?.account_id ||
+      modified?.own_rodit?.owner_id;
     try {
-      const loginResult = await client.login_server();
+      const loginResult = await client.login_server({ accountId });
 
       if (!loginResult || !loginResult.success) {
         throw new Error(loginResult?.error || "login_server (accountid-only) not-passed");

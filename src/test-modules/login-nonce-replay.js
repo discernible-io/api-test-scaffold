@@ -1,5 +1,5 @@
 /**
- * Login-challenge replay matrix — @rodit/rodit-auth-be 12.1.0 mandatory nonce.
+ * Login-challenge replay matrix — @rodit/rodit-auth-be 12.1.1 mandatory nonce.
  * Test home for the breaking change tracked in atelier piece venue-gear-filth
  * (closes CodeCome CC-0001 with run evidence; coordination: vegan-cramp-boots).
  *

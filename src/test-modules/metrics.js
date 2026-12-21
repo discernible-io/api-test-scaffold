@@ -67,6 +67,15 @@ const metricsTests = {
         );
       }
 
+      if (systemMetricsResult?.error) {
+        const result = {
+          passed: false,
+          error: systemMetricsResult.error,
+          details: systemMetricsResult,
+        };
+        return captureTestData(testName, moduleName, result, testData);
+      }
+
       // Validate system metrics response
       if (!systemMetricsResult || typeof systemMetricsResult !== 'object') {
         const result = {

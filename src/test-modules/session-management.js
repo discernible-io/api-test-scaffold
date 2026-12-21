@@ -522,11 +522,13 @@ const sessionManagementTests = {
             });
           }
         } catch (error) {
+          const message = error?.message || String(error);
+          const rateLimited = /rate limit|429/i.test(message);
           sessions.push({
-            status: 401,
+            status: rateLimited ? 429 : (error?.status || error?.statusCode || 401),
             passed: false,
             hasToken: false,
-            error: "Unknown error"
+            error: message
           });
         }
         
