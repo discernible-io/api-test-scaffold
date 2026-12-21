@@ -31,10 +31,44 @@ export type RequestHandler = (
   next: NextFunction
 ) => void | Promise<void>;
 
+/**
+ * Persists session JWTs outside process memory, keyed by API base URL
+ * (no trailing slash). `set(baseUrl, null)` clears the entry.
+ */
+export interface RoditTokenStore {
+  get(baseUrl: string): string | null | undefined | Promise<string | null | undefined>;
+  set(baseUrl: string, token: string | null): void | Promise<void>;
+}
+
 export interface RoditClientOptions {
   credentialsFilePath?: string;
   testMode?: boolean;
   apiVersion?: string;
+  tokenStore?: RoditTokenStore;
+}
+
+export interface RoditRequestOptions extends Record<string, unknown> {
+  /** API base to call; defaults to the client's own subjectuniqueidentifier_url. */
+  baseUrl?: string;
+  /** On 401, reread tokenStore then refresh / re-login once against `baseUrl` and retry. Default true. */
+  autoRefresh?: boolean;
+  /** Resolve a RoditFullResponse for every HTTP status instead of throwing on non-2xx. */
+  fullResponse?: boolean;
+  headers?: Record<string, string>;
+}
+
+export interface RoditFullResponse {
+  ok: boolean;
+  status: number;
+  headers: Record<string, string>;
+  /** Parsed JSON when the body is JSON, raw text otherwise, null when empty. */
+  body: unknown;
+}
+
+export interface RoditRefreshOptions {
+  refreshPath?: string;
+  preferLogin?: boolean;
+  baseUrl?: string;
 }
 
 export interface LoginTimestampChallenge {
@@ -62,7 +96,15 @@ export declare class RoditClient {
   readonly authorize: RequestHandler;
 
   init(): Promise<void>;
-  request(method: string, path: string, data?: unknown, options?: Record<string, unknown>): Promise<unknown>;
+  request(
+    method: string,
+    path: string,
+    data: unknown,
+    options: RoditRequestOptions & { fullResponse: true }
+  ): Promise<RoditFullResponse>;
+  request(method: string, path: string, data?: unknown, options?: RoditRequestOptions): Promise<unknown>;
+  setTokenStore(store: RoditTokenStore | null): void;
+  refreshToken(options?: RoditRefreshOptions): Promise<string | null | undefined>;
   isOperationPermitted(method: string, path: string): boolean;
   isTokenValid(): boolean;
   isAuthenticated(): Promise<boolean>;
@@ -76,6 +118,11 @@ export declare class RoditClient {
   getRoditManager(): unknown;
   getSessionManager(): unknown;
   getLogger(): unknown;
+  /**
+   * True only when a real own RODiT token was found for the implicit account.
+   * False when initialization fell back to the minimal/partial configuration.
+   */
+  hasOwnRodit(): Promise<boolean>;
 }
 
 export declare function createLoginTimestampChallenge(

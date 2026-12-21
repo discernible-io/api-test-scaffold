@@ -30,7 +30,8 @@ const {
   createLoginTimestampChallenge,
 } = require("../auth/login-nonce");
 const { 
-  nearorg_rpc_tokenfromroditid
+  nearorg_rpc_tokenfromroditid,
+  isNearRpcUnavailable,
 } = require("../blockchain/blockchainservice");
 // Direct import from statemanager to avoid circular dependencies
 const stateManager = require("../blockchain/statemanager");
@@ -800,6 +801,14 @@ async function login_client(req, res) {
     });
 
     if (!silenceLoginFailures) {
+      if (isNearRpcUnavailable(error)) {
+        return sendError(res, {
+          statusCode: 503,
+          requestId,
+          code: "NEAR_RPC_UNAVAILABLE",
+          message: error.message || "NEAR RPC unavailable"
+        });
+      }
       return sendError(res, {
         statusCode: 401,
         requestId,
@@ -979,6 +988,14 @@ async function login_client(req, res) {
           result: 'failure',
           reason: validationError.message || 'Token validation failed'
         });
+        if (isNearRpcUnavailable(validationError)) {
+          return sendError(res, {
+            statusCode: 503,
+            requestId,
+            code: "NEAR_RPC_UNAVAILABLE",
+            message: validationError.message || "NEAR RPC unavailable"
+          });
+        }
         return sendError(res, {
           statusCode: 403,
           requestId,
@@ -1061,6 +1078,15 @@ async function login_client(req, res) {
         result: 'failure',
         reason: error.message || 'Authentication failed'
       });
+
+      if (isNearRpcUnavailable(error)) {
+        return sendError(res, {
+          statusCode: 503,
+          requestId,
+          code: "NEAR_RPC_UNAVAILABLE",
+          message: error.message || "NEAR RPC unavailable"
+        });
+      }
 
       return sendError(res, {
         statusCode: 500,
@@ -1146,6 +1172,14 @@ async function login_client(req, res) {
         duration: Date.now() - startTime,
         error: error.message
       });
+      if (isNearRpcUnavailable(error)) {
+        return sendError(res, {
+          statusCode: 503,
+          requestId,
+          code: "NEAR_RPC_UNAVAILABLE",
+          message: error.message || "NEAR RPC unavailable"
+        });
+      }
       return sendError(res, {
         statusCode: 403,
         requestId,
@@ -1462,10 +1496,8 @@ async function login_client(req, res) {
   }
 
   /**
-   * Optional client-initiated access-credential refresh.
-   * Not required for default SERVER-INITIATED deployments: the server renews
-   * access JWTs on authenticated API calls and returns them via New-Token.
-   * Mount POST /api/refresh only for idle-client timers or CLIENT-INITIATED mode.
+   * Host-mounted POST /api/refresh handler. SDK clients renew by adopting
+   * New-Token on authenticated API calls.
    *
    * @param {Object} req - Express request object
    * @param {Object} res - Express response object
@@ -1565,6 +1597,14 @@ async function login_client(req, res) {
             component: "AuthenticationService",
             result: sessionClosed ? "session_closed" : "validation_failed",
           });
+        if (!sessionClosed && isNearRpcUnavailable(validationError)) {
+          return sendError(res, {
+            statusCode: 503,
+            requestId,
+            code: "NEAR_RPC_UNAVAILABLE",
+            message,
+          });
+        }
         return sendError(res, {
           statusCode: sessionClosed ? 401 : 403,
           requestId,
@@ -1855,6 +1895,14 @@ async function login_client(req, res) {
         reason: error.code || "UNKNOWN_ERROR",
       });
 
+      if (isNearRpcUnavailable(error)) {
+        return sendError(res, {
+          statusCode: 503,
+          requestId,
+          code: "NEAR_RPC_UNAVAILABLE",
+          message: error.message || "NEAR RPC unavailable"
+        });
+      }
       return sendError(res, {
         statusCode: 500,
         requestId,

@@ -1,5 +1,5 @@
 source: https://github.com/discernible-io/rodit-sdk.git
 path: rodit-auth-be
-commit: 6105026fe8151422df543345a7d887e3299d6ffb
-version: 9.17.0
-synced: 2026-10-20T14:00:53Z
+commit: 99cb01b309ef3b7449b8db1679cf04dcc6026b72
+version: 12.1.0
+synced: 2026-12-21T09:37:47Z

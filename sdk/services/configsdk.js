@@ -229,12 +229,8 @@ const FALLBACK_DEFAULTS = {
     LAPSED_LIFETIME_PROPORTION_4RENEWAL_ELIGIBILITY: "0.80",
     THRESHOLD_VALIDATION_TYPE: "0.10",
     DURATIONRAMP: "0.85",
-    // Token renewal initiator (default: server handles renewals).
-    // Options:
-    // - "SERVER-INITIATED" (default): renew access JWT during authenticate and
-    //   return New-Token. Clients normally do not need POST /api/refresh.
-    // - "CLIENT-INITIATED" (optional/advanced): skip piggyback renewal; client
-    //   must call the optional POST /api/refresh endpoint.
+    // Access JWT renewal is server-initiated: authenticate renews when eligible
+    // and returns New-Token. Clients adopt that header on the next call.
     SERVERORCLIENT: "SERVER-INITIATED",
     // Login error behavior.
     // Options:
@@ -308,7 +304,10 @@ const FALLBACK_DEFAULTS = {
   // Session cleanup configuration
   SESSION_CLEANUP_INTERVAL: 500000, // Milliseconds
   SESSION_TOKEN_RETENTION_PERIOD: 5000000,  // Seconds
-  NEAR_RPC_CACHE_TTL: 5000, // Milliseconds
+  NEAR_RPC_CACHE_TTL: 5000, // Milliseconds (live facts: block timestamps, account state, access keys, RODiT owner_id, token existence, tokens-by-account)
+  // Long TTL for stable RODiT metadata on rodit_token (jwt_duration, routes, URLs).
+  // owner_id and existence stay on NEAR_RPC_CACHE_TTL so login still sees the owner recorded now.
+  NEAR_RODIT_CACHE_TTL: 300000, // Milliseconds
   // Session validation cache TTL (milliseconds) - trades security for performance
   // Lower values = more secure but more storage lookups
   // Higher values = faster but longer window after logout where token may still work

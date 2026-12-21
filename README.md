@@ -22,7 +22,7 @@ Keep this section identical on **main**, **development**, and **slc** so the bra
 
 **slc** is a **different product target**: `https://slcapi.discernible.io:9443` against `api-docs/slc-swagger.json`. It does not auto-deploy on push, because that would overwrite the main host (`webhook.discernible.io`); deploy with `TARGET=slc` locally or `workflow_dispatch` from this branch. Enabled suites are game flow (`slcApi`: lobby join/start/play, contests, CRUDA/home probes), basic `authentication`, and `sdkInfrastructure`. IdentyClaw-home-only suites (HOLA, policy docs, home rate-limit/security/webhook/SLO, federated dual-login) stay off. `EXCLUDED_TESTS` also names `testMeIdentityEndpoint` and `testAutomaticTokenRenewal`, which do not apply to this API.
 
-**main** and **development** also hit a **federated peer** via `API_DEFAULT_OPTIONS.FEDERATED_LOGIN_API_ENDPOINT` (`https://slc.discernible.io:8443` by default). `authenticationComprehensive` logs into home first, then `login_server({ apiEndpoint })` against that peer and probes `GET /api/token/claims` per `api-docs/federated-swagger.json`. Peer JWTs are not interchangeable with home JWTs. **slc** does not configure that peer; it tests `slcapi` directly.
+**main** and **development** also hit a **federated peer** via `API_DEFAULT_OPTIONS.FEDERATED_LOGIN_API_ENDPOINT` (`https://atelier.dihola.io:8787` by default). `authenticationComprehensive` logs into home first, then `login_server({ apiEndpoint })` against that peer and probes `GET /v1/tip` per `api-docs/federated-swagger.json`. `atelierApi` then covers the atelier public surface, authenticated reads, filesign dry-run, MCP `tools/list`, and reject-only mutation probes that must not move the workshop tip. Peer JWTs are not interchangeable with home JWTs. **slc** does not configure that peer; it tests `slcapi` directly. The vendored client SDK is `@rodit/rodit-auth-be` 12.1.0.
 
 ### Deploy targets and APIs
 
@@ -41,6 +41,8 @@ Route visibility and authentication are documented in the [route auth matrix](ap
 | Suite | What it covers | **main** | **development** | **slc** |
 | --- | --- | :---: | :---: | :---: |
 | `authenticationComprehensive` | All login methods and dual-target federated login | ✓ | ✓ | — |
+| `loginNonceReplay` | Login nonce replay / TTL matrix against the federated peer | ✓ | ✓ | — |
+| `atelierApi` | Atelier federated login, reads, and reject-only negatives (no new pieces) | ✓ | ✓ | — |
 | `schemaDocumentation` | Live API vs pinned OpenAPI/schema docs | ✓ | ✓ | — |
 | `openapiSurface` | OpenAPI 1.1.8+ discovery/docs/demo/funnel/concierge/public identity/HOLA drop | ✓ | ✓ | — |
 | `authentication` | Basic login and token probe | ✓ | ✓ | ✓ |
@@ -70,7 +72,7 @@ Route visibility and authentication are documented in the [route auth matrix](ap
 | Config file | `config/main.json` | `config/development.json` | `config/slc.json` |
 | NEAR contract | `genaaaa-identyclaw-com.near` | `2026v2-identyclaw-com.near` | `genaaaa-identyclaw-com.near` |
 | `API_ENDPOINT` | unset → home default | unset → home default | `https://slcapi.discernible.io:9443` |
-| Federated peer | `https://slc.discernible.io:8443` | `https://slc.discernible.io:8443` | — |
+| Federated peer | `https://atelier.dihola.io:8787` | `https://atelier.dihola.io:8787` | — |
 
 Deploy wiring lives in [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml). **slc** is omitted from push deploy so it does not overwrite the main host; use `TARGET=slc` locally or `workflow_dispatch` from the **slc** branch.
 

@@ -2,13 +2,13 @@
  * Comprehensive Authentication Tests for IDENTYCLAW API
  * Tests all authentication methods with positive and negative conditions.
  * HTTP contract for POST /api/login is defined in api-docs/target-swagger.json (RoditClient#login_client).
- * Federated peer surface is defined in api-docs/federated-swagger.json (SLC / syntheticslastcradle).
+ * Federated peer surface is defined in api-docs/federated-swagger.json (atelier).
  *
  * Authentication Methods Tested:
  * - login_server (roditid-based)
  * - login_server (accountid-based): token id removed from config; implicit owner_id or explicit accountId option
  * - login_server federated ({ apiEndpoint }) against an *additional* peer API
- *   (default https://slc.discernible.io:8443); primary home target remains RODiT URL
+ *   (default https://atelier.dihola.io:8787); primary home target remains RODiT URL
  * - login_client (roditid-based)
  * - login_server_withaccountid (accountid-based)
  * - login_client_withaccountid (accountid-based)
@@ -57,16 +57,16 @@ const federatedSwagger = require("../../api-docs/federated-swagger.json");
  * Does not replace the primary home target from RODiT
  * `subjectuniqueidentifier_url` (e.g. https://api.identyclaw.com).
  */
-const DEFAULT_ADDITIONAL_FEDERATED_LOGIN_API = "https://slc.discernible.io:8443";
+const DEFAULT_ADDITIONAL_FEDERATED_LOGIN_API = "https://atelier.dihola.io:8787";
 
 /** Home protected probe — api-docs/target-swagger.json */
 const HOME_AUTH_PROBE_PATH = "/api/holanonce16ts";
 
 /**
  * Federated peer protected probe — api-docs/federated-swagger.json.
- * SLC does not expose /api/holanonce16ts; GET /api/token/claims is the JWT liveness route.
+ * Atelier does not expose /api/holanonce16ts; GET /v1/tip is the JWT liveness route.
  */
-const FEDERATED_PEER_PROBE_PATH = "/api/token/claims";
+const FEDERATED_PEER_PROBE_PATH = "/v1/tip";
 
 function resolveAdditionalFederatedLoginApiEndpoint() {
   const configured = config.get(
@@ -205,9 +205,9 @@ const comprehensiveAuthenticationTests = {
    * Dual-target login: primary home API + additional federated peer.
    * 1) login_server() → home (RODiT subjectuniqueidentifier_url / api_ep)
    *    probe: GET /api/holanonce16ts (target-swagger.json)
-   * 2) login_server({ apiEndpoint }) → additional peer (default https://slc.discernible.io:8443)
-   *    probe: GET /api/token/claims (federated-swagger.json)
-   * SLC is an additional target; it does not replace the home API.
+   * 2) login_server({ apiEndpoint }) → additional peer (default https://atelier.dihola.io:8787)
+   *    probe: GET /v1/tip (federated-swagger.json)
+   * Atelier is an additional target; it does not replace the home API.
    */
   testFederatedLoginServerPositive: async (api_ep) => {
     const moduleName = "authentication";
@@ -261,7 +261,7 @@ const comprehensiveAuthenticationTests = {
 
       client.clearSession();
 
-      // --- Additional federated peer (SLC) ---
+      // --- Additional federated peer (atelier) ---
       const loginResult = await client.login_server({
         apiEndpoint: federatedEndpoint,
       });
@@ -477,6 +477,109 @@ const comprehensiveAuthenticationTests = {
         },
         testData,
       );
+    }
+  },
+
+  /**
+   * Peer JWTs are not interchangeable: home JWT must not authorize atelier,
+   * and atelier JWT must not authorize home.
+   */
+  testFederatedJwtIsolation: async (api_ep) => {
+    const moduleName = "authentication";
+    const testName = "testFederatedJwtIsolation";
+    const federatedEndpoint = resolveAdditionalFederatedLoginApiEndpoint();
+    const federatedPeerProbePath = resolveFederatedPeerProbePath();
+    const testData = {
+      api_ep,
+      federatedEndpoint,
+      homeProbePath: HOME_AUTH_PROBE_PATH,
+      federatedPeerProbePath,
+      testType: "negative",
+    };
+    let client;
+
+    try {
+      client = await getRoditClientForTest();
+      const configOwnRodit = await client.getConfigOwnRodit();
+      const homeEndpoint =
+        configOwnRodit?.own_rodit?.metadata?.subjectuniqueidentifier_url ||
+        api_ep;
+
+      const homeLogin = await client.login_server();
+      if (!homeLogin?.success || !homeLogin.jwt_token) {
+        throw new Error(homeLogin?.error || "home login_server not-passed");
+      }
+      const homeJwt = homeLogin.jwt_token;
+      client.clearSession();
+
+      const peerLogin = await client.login_server({
+        apiEndpoint: federatedEndpoint,
+      });
+      if (!peerLogin?.success || !peerLogin.jwt_token) {
+        throw new Error(peerLogin?.error || "federated login_server not-passed");
+      }
+      const peerJwt = peerLogin.jwt_token;
+
+      const homeJwtOnAtelier = await fetchDirect(
+        federatedEndpoint,
+        federatedPeerProbePath,
+        {
+          method: "GET",
+          headers: { Authorization: bearerAuthorizationHeader(homeJwt) },
+        },
+      );
+      if (homeJwtOnAtelier.ok) {
+        throw new Error(
+          `Home JWT authorized atelier ${federatedPeerProbePath}: HTTP ${homeJwtOnAtelier.status}`,
+        );
+      }
+
+      const peerJwtOnHome = await fetchDirect(homeEndpoint, HOME_AUTH_PROBE_PATH, {
+        method: "GET",
+        headers: { Authorization: bearerAuthorizationHeader(peerJwt) },
+      });
+      if (peerJwtOnHome.ok) {
+        throw new Error(
+          `Atelier JWT authorized home ${HOME_AUTH_PROBE_PATH}: HTTP ${peerJwtOnHome.status}`,
+        );
+      }
+
+      testData.homeJwtOnAtelierStatus = homeJwtOnAtelier.status;
+      testData.peerJwtOnHomeStatus = peerJwtOnHome.status;
+
+      return captureTestData(
+        testName,
+        moduleName,
+        {
+          passed: true,
+          message: "home and atelier JWTs are not interchangeable",
+          details: {
+            homeJwtOnAtelierStatus: homeJwtOnAtelier.status,
+            peerJwtOnHomeStatus: peerJwtOnHome.status,
+          },
+        },
+        testData,
+      );
+    } catch (error) {
+      const errorInfo = extractApiErrorInfo(error);
+      return captureTestData(
+        testName,
+        moduleName,
+        {
+          passed: false,
+          error: error.message,
+          errorInfo,
+        },
+        testData,
+      );
+    } finally {
+      if (client) {
+        try {
+          client.clearSession();
+        } catch (_cleanupError) {
+          /* best-effort */
+        }
+      }
     }
   },
 

@@ -1,5 +1,5 @@
 /**
- * Login-challenge replay matrix — @rodit/rodit-auth-be 11.0.0 mandatory nonce.
+ * Login-challenge replay matrix — @rodit/rodit-auth-be 12.1.0 mandatory nonce.
  * Test home for the breaking change tracked in atelier piece venue-gear-filth
  * (closes CodeCome CC-0001 with run evidence; coordination: vegan-cramp-boots).
  *
@@ -29,8 +29,56 @@ const { logger } = require("../../sdk");
 const {
   generateLoginNonce,
   tryConsumeLoginNonce,
-  clearLoginNonceReplayCacheForTests,
 } = require("../../sdk/lib/auth/login-nonce");
+const config = require("../../sdk/services/configsdk");
+const { ensureProtocol } = require("../../sdk/services/utils");
+const { captureTestData } = require("./test-utils");
+
+const DEFAULT_ATELIER_PEER = "https://atelier.dihola.io:8787";
+
+function resolveFederatedPeerBaseUrl() {
+  const configured = config.get(
+    "API_DEFAULT_OPTIONS.FEDERATED_LOGIN_API_ENDPOINT",
+    DEFAULT_ATELIER_PEER,
+  );
+  return ensureProtocol(configured || DEFAULT_ATELIER_PEER);
+}
+
+function wrapLiveNonceCase(testName, runner) {
+  return async () => {
+    const baseUrl = resolveFederatedPeerBaseUrl();
+    const result = await runner(baseUrl);
+    if (result?.skipped) {
+      return null;
+    }
+    return captureTestData(
+      testName,
+      MODULE_NAME,
+      {
+        passed: !!result?.passed,
+        error: result?.error || result?.reason || null,
+        details: result,
+      },
+      { endpoint: baseUrl, ...result },
+    );
+  };
+}
+
+function wrapLocalNonceCase(testName, runner) {
+  return async () => {
+    const result = await runner();
+    return captureTestData(
+      testName,
+      MODULE_NAME,
+      {
+        passed: !!result?.passed,
+        error: result?.error || null,
+        details: result,
+      },
+      result || {},
+    );
+  };
+}
 
 const MODULE_NAME = "login-nonce-replay";
 const STALE_OFFSET_SECONDS = 3600; // 1h stale — well past the 300s default max-age
@@ -127,11 +175,9 @@ async function freshNoNonceBodyRejected(baseUrl) {
  */
 async function nonceReuseRejectedInProcess() {
   const testData = { mode: "in-process" };
-  clearLoginNonceReplayCacheForTests();
   const nonce = generateLoginNonce();
   const firstConsume = tryConsumeLoginNonce("login-nonce-matrix", nonce);
   const replayConsume = tryConsumeLoginNonce("login-nonce-matrix", nonce);
-  clearLoginNonceReplayCacheForTests();
   testData.firstConsume = firstConsume;
   testData.replayConsume = replayConsume;
   testData.passed = firstConsume === true && replayConsume === false;
@@ -212,7 +258,7 @@ async function happyPathWithNonceMintsJwt(baseUrl) {
   try {
     const { RoditClient } = require("../../sdk");
     const client = await RoditClient.create("client");
-    const loginResult = await client.login_server({ apiendpoint: baseUrl });
+    const loginResult = await client.login_server({ apiEndpoint: baseUrl });
     testData.jwtMinted = Boolean(loginResult?.jwt_token);
     testData.failureReason = loginResult?.failureReason || loginResult?.error || null;
     if (testData.jwtMinted) {
@@ -221,9 +267,8 @@ async function happyPathWithNonceMintsJwt(baseUrl) {
       const reason = String(testData.failureReason || "");
       const nonceRelated = /NONCE/.test(reason);
       if (!nonceRelated) {
-        testData.skipped = true;
-        testData.passed = true;
-        testData.reason = `Peer did not recognise this client RODiT (${reason || "no reason"}) — happy path needs a registered ^11 deployment`;
+        testData.passed = false;
+        testData.error = `Peer did not recognise this client RODiT (${reason || "no reason"})`;
       } else {
         testData.passed = false;
         testData.error = `Happy path with nonce failed: ${reason}`;
@@ -237,11 +282,26 @@ async function happyPathWithNonceMintsJwt(baseUrl) {
 }
 
 const loginNonceReplayMatrix = {
-  staleReplayBodyFails,
-  freshNoNonceBodyRejected,
-  nonceReuseRejectedInProcess,
-  ttlExpiryBoundary,
-  happyPathWithNonceMintsJwt,
+  testStaleReplayBodyFails: wrapLiveNonceCase(
+    "testStaleReplayBodyFails",
+    staleReplayBodyFails,
+  ),
+  testFreshNoNonceBodyRejected: wrapLiveNonceCase(
+    "testFreshNoNonceBodyRejected",
+    freshNoNonceBodyRejected,
+  ),
+  testNonceReuseRejectedInProcess: wrapLocalNonceCase(
+    "testNonceReuseRejectedInProcess",
+    nonceReuseRejectedInProcess,
+  ),
+  testTtlExpiryBoundary: wrapLocalNonceCase(
+    "testTtlExpiryBoundary",
+    ttlExpiryBoundary,
+  ),
+  testHappyPathWithNonceMintsJwt: wrapLiveNonceCase(
+    "testHappyPathWithNonceMintsJwt",
+    happyPathWithNonceMintsJwt,
+  ),
 };
 
 module.exports = loginNonceReplayMatrix;

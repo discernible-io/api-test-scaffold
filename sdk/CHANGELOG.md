@@ -2,6 +2,110 @@
 
 All notable changes to `@rodit/rodit-auth-be` are documented here.
 
+## [12.1.0] — 2026-12-21
+
+Restore SDK-owned 401 re-login. Routine renewal stays server `New-Token`.
+
+- **`request()` re-logins on 401 again (default `autoRefresh: true`).**
+  On 401 the client re-reads `tokenStore` and retries if a sibling process
+  already wrote a newer JWT. If the stored token is unchanged, it calls
+  `refreshToken({ baseUrl })` (optional `POST /api/refresh`, else
+  `login_server` for that gate) and retries once. `autoRefresh: false`
+  returns the 401 to the caller. Callers that added a 12.0 remint loop
+  must remove it or they will login twice.
+- **Thrown 401 includes the API `error.code`** (`INVALIDATED_TOKEN`, …)
+  instead of only `AUTHENTICATION_FAILED` / `Authentication failed`.
+- **Bearer validation preserves NEAR RPC failures.** `validate_jwt_token_be`
+  rethrows `NearRpcError` (and RPC 429/5xx/timeout) with `name` / `code` /
+  `status` intact. `authenticate_apicall` maps those to
+  **503 `NEAR_RPC_UNAVAILABLE`**, not **403 `INVALID_TOKEN`**.
+
+## [12.0.0] — 2026-12-19
+
+Single session path: login, authenticated calls, adopt `New-Token`.
+
+- **BREAKING — `request()` no longer refreshes or re-logs in on 401.**
+  A 401 is returned to the caller. Routine renewal is the server
+  `New-Token` header, which `request()` still stores per API base.
+  `refreshToken()`, `autoRefresh`, and the 401 `tokenStore` reread are
+  removed. Shared stores are read on every call so sibling processes
+  present the JWT last written by login or `New-Token`.
+- **BREAKING — `CLIENT-INITIATED` no longer skips piggyback renewal.**
+  Authenticate always renews when eligible and returns `New-Token`.
+- **RODiT cache split:** `NEAR_RODIT_CACHE_TTL` (default 5 minutes) now
+  covers stable `rodit_token` metadata only. `owner_id`, token existence,
+  tokens-by-account, and owner-derived public keys use
+  `NEAR_RPC_CACHE_TTL` (default 5 seconds) on the same lookup path.
+
+## [11.3.1] — 2026-12-19
+
+Additive; default `request()` behavior unchanged.
+
+- **`request(..., { fullResponse: true })`:** resolves `{ ok, status,
+  headers, body }` for every HTTP status instead of throwing on non-2xx.
+  `body` is parsed JSON, raw text for non-JSON (e.g. `text/markdown`), or
+  `null` when empty. The default mode still returns only the parsed JSON
+  body, so 201 vs 200 and text bodies were not visible to integrators that
+  proxy API calls.
+- **401 re-reads the `tokenStore` before logging in:** when another process
+  sharing the store already holds a newer session, `request()` retries with
+  it instead of minting a new one. A login rotates the session for every
+  holder of the old token, so processes sharing a store (a long-lived
+  sidecar plus short-lived CLIs) no longer invalidate each other in turn.
+- **Fix — federated JWT could be sent to the own endpoint (11.3.0):**
+  `login_server({ apiEndpoint })` still writes the legacy single session
+  slot (`getSessionToken()` unchanged), and `request()` fell back to that
+  slot for the own endpoint when no per-gate token existed — sending the
+  federated gate's JWT (and the follow-up `/api/refresh`) to the home API.
+  The fallback now applies only when the slot holds the own endpoint's token.
+
+## [11.3.0] — 2026-12-19
+
+Client-side session management, so integrators stop hand-rolling JWT caches
+and renewal (atelier relic-quota-evict). Additive; existing callers keep
+working.
+
+- **`RoditClient.request()` adopts `New-Token`:** a renewed JWT returned on
+  any response is stored and used on the next call. Previously the header
+  was ignored, so clients kept presenting the expired token and the gate
+  re-ran renewal on every request.
+- **Per-gate sessions:** `request(method, path, data, { baseUrl })` targets
+  any API base (default: own `subjectuniqueidentifier_url`). Tokens are kept
+  per base URL. On 401 the client refreshes / re-logs into **that** base
+  (`login_server({ apiEndpoint })`) and retries once — it no longer re-logs
+  into the own endpoint for a federated call.
+- **Pluggable `tokenStore`:** `new RoditClient({ tokenStore })` or
+  `client.setTokenStore(store)`, with `get(baseUrl)` / `set(baseUrl, token |
+  null)` (sync or async). Lets short-lived processes share one persisted
+  session. `login_server`, renewals, refresh and logout write through it.
+- **Fix — `refreshToken()` never used `/api/refresh`:** it read
+  `this.apiEndpoint` while `init()` sets `this.apiendpoint`, so it always
+  fell back to a full login. Now resolves the base correctly and accepts
+  `options.baseUrl`.
+- **Fix — caller headers dropped Authorization:** `request()` spread the
+  raw options after the merged headers, so passing `options.headers`
+  replaced `Authorization`, `X-Request-ID` and version headers. SDK-only
+  options (`baseUrl`, `autoRefresh`) are no longer passed to `fetch`.
+- Types: `RoditTokenStore`, `RoditRequestOptions`, `RoditRefreshOptions`,
+  `setTokenStore()`, `refreshToken()`.
+
+Note: 11.2.0 (`NEAR_RODIT_CACHE_TTL`) shipped without a changelog entry.
+
+## [11.1.0] — 2026-12-18
+
+- **Own-RODiT presence is now an explicit, detectable state:** when no RODiT
+  token is found on-chain for the implicit account, `initializeRoditConfig`
+  still proceeds with the minimal/partial configuration (signroot works
+  without an initial RODiT), but the condition is now:
+  - logged at **error** level (`No RODiT instances found for implicit
+    account`) with an `own_rodit_not_found_total` metric instead of a warn,
+  - marked on the stored config as `configLevel: "partial"`.
+- **New `RoditClient.prototype.hasOwnRodit()`:** resolves `true` only when a
+  real own RODiT (`own_rodit.token_id`) was found for the implicit account;
+  `false` for the partial configuration. Host APIs call this at startup to
+  decide whether a missing RODiT is fatal for their deployment (log the error
+  and exit) or acceptable (signroot-only operation).
+
 ## [11.0.0] — 2026-12-15
 
 ### Reconciled from the registry (10.1.5 was published off-main on 12-11)

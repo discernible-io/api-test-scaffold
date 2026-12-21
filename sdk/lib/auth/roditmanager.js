@@ -221,17 +221,23 @@ class RoditManager {
 
       // Check if we have a real RODiT token
       if (!own_rodit || !own_rodit.token_id) {
-        logger.warnWithContext(
-          "No RODiT instances found, proceeding with partial initialization",
+        logErrorWithMetrics(
+          "No RODiT instances found for implicit account",
           {
             ...baseContext,
             accountId: account_id,
             step: "tokenCheck",
-          }
+          },
+          new Error(`No RODiT instances found for account ${account_id}`),
+          "own_rodit_not_found_total",
+          { configType: type }
         );
 
         // Create a minimal configuration for signroot
+        // Marked explicitly so callers can detect the missing-RODiT state
+        // (e.g. via RoditClient.hasOwnRodit()) and decide whether to exit.
         const minimalConfig = {
+          configLevel: "partial",
           own_rodit: {
             token_id: "",
             owner_id: account_id,

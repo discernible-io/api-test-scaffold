@@ -257,10 +257,15 @@ async function fetchNearRpc(jsonBody, options = {}) {
   throw lastError || new Error("NEAR RPC call failed");
 }
 
-// Simple in-memory TTL cache for RPC results
-// Single TTL setting for all RPC caches (in milliseconds)
-// Default value is defined centrally in configsdk.FALLBACK_DEFAULTS
+// Simple in-memory TTL cache for RPC results.
+// NEAR_RPC_CACHE_TTL: live chain facts (block time, account state, access keys,
+// RODiT owner_id, token existence, tokens-by-account).
+// NEAR_RODIT_CACHE_TTL: stable RODiT metadata on rodit_token (jwt_duration, routes, URLs).
 const NEAR_RPC_CACHE_TTL = parseInt(config.get("NEAR_RPC_CACHE_TTL"));
+const _roditTtlRaw = parseInt(config.get("NEAR_RODIT_CACHE_TTL"));
+const NEAR_RODIT_CACHE_TTL = Number.isFinite(_roditTtlRaw) && _roditTtlRaw >= 0
+  ? _roditTtlRaw
+  : 300000;
 
 const _rpcCache = new Map();
 function _cacheGet(key) {
@@ -275,6 +280,45 @@ function _cacheGet(key) {
 function _cacheSet(key, value, ttlMs) {
   const expiresAt = ttlMs > 0 ? Date.now() + ttlMs : 0;
   _rpcCache.set(key, { value, expiresAt });
+}
+function _cacheDelete(key) {
+  _rpcCache.delete(key);
+}
+function _roditByIdCacheKey(roditid) {
+  return `rodit_by_id:${CONSTANTS.NEAR_CONTRACT_ID}:${roditid}`;
+}
+function _roditOwnerCacheKey(token_id) {
+  return `rodit_owner:${token_id}`;
+}
+function _normalizeRoditOwner(value) {
+  if (value == null) return null;
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    return trimmed || null;
+  }
+  if (typeof value === "object" && typeof value.owner_id === "string") {
+    return _normalizeRoditOwner(value.owner_id);
+  }
+  return String(value);
+}
+/**
+ * Overlay the live owner onto a metadata-cached RODiT. Login and bearer
+ * checks share this single lookup path: metadata may be long-cached,
+ * owner_id and existence always follow the short live TTL.
+ */
+async function _roditWithLiveOwner(roditid, rodit, baseContext) {
+  const liveOwner = _normalizeRoditOwner(await nearorg_rpc_rodit_owner(roditid));
+  if (!liveOwner) {
+    _cacheDelete(_roditByIdCacheKey(roditid));
+    _cacheDelete(_roditOwnerCacheKey(roditid));
+    logger.debugWithContext("RODiT missing on live owner check", {
+      ...baseContext,
+      roditId: roditid
+    });
+    return new RODiT();
+  }
+  rodit.owner_id = liveOwner;
+  return rodit;
 }
 
 /** Coalesce concurrent NEAR block timestamp RPCs (same cache key). Avoids divergent "chain now" values in parallel login_server calls and intermittent RODIT_NOT_LIVE at validity boundaries. */
@@ -328,10 +372,33 @@ class NearRpcError extends Error {
   constructor(message, details = {}) {
     super(message);
     this.name = "NearRpcError";
+    this.code = "NEAR_RPC_UNAVAILABLE";
     this.status = details.status == null ? null : details.status;
     this.providerMessage = details.providerMessage || "";
     this.creditFailure = details.creditFailure === true;
   }
+}
+
+/**
+ * True when JWT/login validation failed because NEAR RPC was unavailable
+ * (429 / 5xx / timeout), not because the token or RODiT was invalid.
+ * @param {unknown} error
+ * @returns {boolean}
+ */
+function isNearRpcUnavailable(error) {
+  if (!error || typeof error !== "object") return false;
+  if (error.name === "NearRpcError" || error.code === "NEAR_RPC_UNAVAILABLE") {
+    return true;
+  }
+  const status = Number(error.status ?? error.statusCode);
+  if (status === 429 || status >= 500) return true;
+  const message = String(error.message || "");
+  if (/NEAR RPC/i.test(message)) return true;
+  if (/HTTP 429\b/.test(message) || /HTTP 5\d\d\b/.test(message)) return true;
+  if (error.name === "AbortError" || error.code === "ETIMEDOUT") return true;
+  if (/timeout|ETIMEDOUT|UND_ERR_CONNECT_TIMEOUT/i.test(message)) return true;
+  if (error.cause) return isNearRpcUnavailable(error.cause);
+  return false;
 }
 
 function clipRpcText(value, max = 500) {
@@ -706,15 +773,15 @@ const PayloadNEP413Schema = {
       reason: 'Fetch RODiT token by ID requested'
     }); // Function call log
 
-    // Cache check
-    const cacheKey = `rodit_by_id:${CONSTANTS.NEAR_CONTRACT_ID}:${roditid}`;
+    // Metadata cache (long TTL). Live owner/existence are overlaid on every hit.
+    const cacheKey = _roditByIdCacheKey(roditid);
     const cachedRodit = _cacheGet(cacheKey);
     if (cachedRodit) {
       logger.debugWithContext("Cache hit for RODiT token by ID", {
         ...baseContext,
         cached: true
       });
-      return cachedRodit;
+      return _roditWithLiveOwner(roditid, cachedRodit, baseContext);
     }
 
     try {
@@ -1034,9 +1101,10 @@ const PayloadNEP413Schema = {
         method: "rodit_token",
         data_found: hasValidData ? "true" : "false"
       });
-      // Cache successful lookups only
+      // Cache stable metadata long; seed the live owner at the short TTL.
       if (hasValidData) {
-        _cacheSet(cacheKey, rodit, NEAR_RPC_CACHE_TTL);
+        _cacheSet(cacheKey, rodit, NEAR_RODIT_CACHE_TTL);
+        _cacheSet(_roditOwnerCacheKey(roditid), rodit.owner_id, NEAR_RPC_CACHE_TTL);
       }
       return rodit;
     } catch (error) {
@@ -1521,7 +1589,7 @@ const PayloadNEP413Schema = {
         success: true,
         tokenCount: resultStruct.length,
       });
-      // Cache successful lookups
+      // Account → token mapping is a live ownership fact.
       _cacheSet(cacheKey, rodit, NEAR_RPC_CACHE_TTL);
       return rodit;
     } catch (error) {
@@ -1678,7 +1746,7 @@ const PayloadNEP413Schema = {
         component: "BlockchainService",
         success: true,
       });
-      // Cache result using unified TTL setting
+      // Public key bytes follow the current owner.
       _cacheSet(cacheKey, result, NEAR_RPC_CACHE_TTL);
       return result;
     } catch (error) {
@@ -1767,7 +1835,7 @@ async function nearorg_rpc_rodit_owner(token_id){
   const baseContext = createLogContext("BlockchainService","nearorg_rpc_rodit_owner",{requestId,token_id});
   logger.debugWithContext("Fetching RODiT owner", baseContext);
   // Cache check
-  const cacheKey = `rodit_owner:${token_id}`;
+  const cacheKey = _roditOwnerCacheKey(token_id);
   const cached = _cacheGet(cacheKey);
   if (cached !== undefined) {
     logger.debugWithContext("Cache hit for RODiT owner", { ...baseContext });
@@ -1791,7 +1859,7 @@ async function nearorg_rpc_rodit_owner(token_id){
       statusCode: response.status
     });
     logger.metric("near_rpc_calls",duration,{result:"failure",method:"rodit_token_owner",status_code:response.status});
-    throw new Error(`HTTP ${response.status}`);
+    throw nearRpcFailure(response.status, `HTTP ${response.status}`);
   }
   const parsed = await response.json();
   logger.metric("near_rpc_calls",duration,{result:"success",method:"rodit_token_owner"});
@@ -2182,6 +2250,7 @@ async function fetchWithRetry(url, options = {}) {
 module.exports = {
     RODiT,
     NearRpcError,
+    isNearRpcUnavailable,
     PayloadNEP413,
     PayloadNEP413Schema,
     CONSTANTS,

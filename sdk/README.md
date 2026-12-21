@@ -4,7 +4,7 @@ Node.js / Express SDK for RODiT-based mutual authentication, authorization, sess
 
 **npm:** [https://www.npmjs.com/package/@rodit/rodit-auth-be](https://www.npmjs.com/package/@rodit/rodit-auth-be)  
 **Monorepo:** [discernible-io/rodit-sdk](https://github.com/discernible-io/rodit-sdk) (this directory)  
-**Version:** 10.1.2 · **License:** AGPL-3.0-only · **Author:** Discernible IO · **Node:** >=20
+**Version:** 12.1.0 · **License:** AGPL-3.0-only · **Author:** Discernible IO · **Node:** >=20
 
 ```bash
 npm install @rodit/rodit-auth-be
@@ -46,7 +46,7 @@ Browser and wallet clients for these APIs use the companion package [`@rodit/rod
 
 **Login `POST /api/login`:** Use **`accountid`** or **`roditid`** (exactly one non-empty), exactly one of **`timestamp`** or **`timestamp_iso`**, a **`nonce`** (mandatory since **11.0.0**), and **`base64url_signature`**. Sign UTF-8 bytes of `identifier + timestamp_iso + nonce`. Reject deprecated keys such as **`signature`** and **`account_id`**. Challenges older than `API_DEFAULT_OPTIONS.TIMESTAMP_MAX_AGE` (default **300** seconds) are rejected; nonces are single-use and **required** — bodies without one are rejected `400 LOGIN_NONCE_REQUIRED`. See [CHANGELOG.md](./CHANGELOG.md) and [TODO-vegan-cramp-boots.md](./TODO-vegan-cramp-boots.md) (CC-0001 residual closed on the SDK side; hosts must wire the nonce into `GET /api/login/timestamp`).
 
-**Current release (11.x):** See [CHANGELOG.md](./CHANGELOG.md) for **11.0.0** (**BREAKING** — mandatory login nonce: `POST /api/login` rejects no-nonce bodies `400 LOGIN_NONCE_REQUIRED`; hosts wire `createLoginTimestampChallenge()` into the challenge route), **10.1.4** (docs: distinguishable webhook send failure outcomes), **10.1.3** (distinguishable webhook send failures — `causeCode` / `causeMessage` from the undici cause and `peerStatus` via `WEBHOOK_PEER_HTTP_ERROR` when the peer answered non-2xx), **10.1.2** (NEAR RPC same-URL 429 backoff before alternate), **10.1.1** (restored public barrel exports for webhook auth + JWT session/credential duration helpers; webhook factory helpers dual-exported at top level), **10.1.0** (`api_fetchpublickeybytes` historic Passport lookup), **10.0.5** (TypeScript entry types + package metadata), **10.0.4** (anchored permission globs in `isOperationPermitted`), **10.0.3** (AGPL-3.0-only), **10.0.2** (NEAR RPC deadlines + one logged alternate), **10.0.1** (dead-code scrub), **10.0.0** (JWT peer re-verification no longer re-applies login challenge max-age to `iat`).
+**Current release (12.x):** See [CHANGELOG.md](./CHANGELOG.md) for **12.1.0** (`request()` adopts `New-Token`; on 401 it re-reads `tokenStore`, else refresh/re-login once and retries; bearer RPC failures map to 503 `NEAR_RPC_UNAVAILABLE`), **12.0.0** (authenticate always renews server-side; RODiT metadata uses `NEAR_RODIT_CACHE_TTL` while owner and existence stay on `NEAR_RPC_CACHE_TTL`), **11.3.1** (`request(..., { fullResponse: true })` returns status/headers/body incl. text bodies without throwing on non-2xx; on 401 a newer session in the shared `tokenStore` is adopted before re-login), **11.3.0** (client sessions: `RoditClient.request()` adopts `New-Token`, re-logs into the requested gate on 401, takes a per-call `baseUrl`; optional `tokenStore` persists sessions across short-lived processes; `refreshToken()` endpoint fix), **11.1.0** (own-RODiT presence is now an explicit, detectable state: a missing own RODiT is logged at **error** with an `own_rodit_not_found_total` metric and the stored config is marked `configLevel: "partial"`; new `RoditClient.hasOwnRodit()` lets hosts decide at startup whether that is fatal or acceptable for signroot-only operation), **11.0.0** (**BREAKING** — mandatory login nonce: `POST /api/login` rejects no-nonce bodies `400 LOGIN_NONCE_REQUIRED`; hosts wire `createLoginTimestampChallenge()` into the challenge route), **10.1.4** (docs: distinguishable webhook send failure outcomes), **10.1.3** (distinguishable webhook send failures — `causeCode` / `causeMessage` from the undici cause and `peerStatus` via `WEBHOOK_PEER_HTTP_ERROR` when the peer answered non-2xx), **10.1.2** (NEAR RPC same-URL 429 backoff before alternate), **10.1.1** (restored public barrel exports for webhook auth + JWT session/credential duration helpers; webhook factory helpers dual-exported at top level), **10.1.0** (`api_fetchpublickeybytes` historic Passport lookup), **10.0.5** (TypeScript entry types + package metadata), **10.0.4** (anchored permission globs in `isOperationPermitted`), **10.0.3** (AGPL-3.0-only), **10.0.2** (NEAR RPC deadlines + one logged alternate), **10.0.1** (dead-code scrub), **10.0.0** (JWT peer re-verification no longer re-applies login challenge max-age to `iat`).
 
 **Earlier:** Federated `login_server({ apiEndpoint })` (same SR/CR family), webhook SSRF controls, `enforceRateLimitFromClaims()` — also in [CHANGELOG.md](./CHANGELOG.md).
 
@@ -556,6 +556,30 @@ federated attempt (`apiEndpoint` ≠ client home) has:
 
 - Federated JWT renewals preserve the non-null claim string.
 - Tokens minted by 9.12 (no claim) renew into `rodit_subjectuniqueidentifier_url: null`.
+
+##### Client sessions across gates and processes
+
+`client.request()` manages the session per API base URL:
+
+- adopts the `New-Token` header on every response (server-initiated renewal);
+- `baseUrl` selects the gate per call (default: own `subjectuniqueidentifier_url`);
+- on 401, re-reads `tokenStore` and retries if a sibling wrote a newer JWT;
+  otherwise `refreshToken({ baseUrl })` / `login_server` for that gate and
+  retries once. Pass `autoRefresh: false` to receive the 401.
+
+Short-lived processes (CLIs, per-call workers) share one session through a
+`tokenStore` — any object with `get(baseUrl)` / `set(baseUrl, token | null)`,
+sync or async. Each call reads the store so every process presents the JWT
+last written by login or `New-Token`:
+
+```js
+const client = await RoditClient.create({ role: 'client', tokenStore });
+await client.request('GET', '/v1/tip', null, { baseUrl: 'https://api-b.example.com' });
+```
+
+Pass `fullResponse: true` to get `{ ok, status, headers, body }` for every
+status — `body` is parsed JSON or raw text — instead of a thrown error on
+non-2xx.
 
 ##### Operational prerequisites (outside SDK)
 
@@ -1319,7 +1343,8 @@ export NEAR_CONTRACT_ID=discernible-io.near
 export NEAR_RPC_URL=https://rpc.mainnet.fastnear.com
 export NEAR_RPC_TIMEOUT=5000         # milliseconds (1000–60000); AbortController deadline per RPC POST
 export NEAR_RPC_429_MAX_RETRIES=2    # same-URL retries after HTTP 429 before the one alternate
-export NEAR_RPC_CACHE_TTL=5000       # milliseconds
+export NEAR_RPC_CACHE_TTL=5000       # milliseconds; live facts including RODiT owner_id and existence
+export NEAR_RODIT_CACHE_TTL=300000   # milliseconds; stable rodit_token metadata
 ```
 
 #### NEAR RPC deadlines and fallback
@@ -1357,7 +1382,6 @@ export SECURITY_OPTIONS_LOGIN_MODE=partner  # partner, promiscuous, or p2p
 export SECURITY_OPTIONS_LAPSED_LIFETIME_PROPORTION_4RENEWAL_ELIGIBILITY=0.80
 export SECURITY_OPTIONS_THRESHOLD_VALIDATION_TYPE=0.10
 export SECURITY_OPTIONS_DURATIONRAMP=0.85
-export SECURITY_OPTIONS_SERVERORCLIENT=SERVER-INITIATED
 export SECURITY_OPTIONS_SILENT_LOGIN_FAILURES=false
 // Server session lifetime (seconds from login; SDK default 5200)
 export SECURITY_OPTIONS_SESSION_TTL_SECONDS=5200
@@ -2165,6 +2189,8 @@ const client = await RoditClient.create('portal');  // For portal authentication
 
 **Throws:** Error if initialization fails (e.g., missing credentials, Vault connection failure)
 
+> **11.1.0 — missing own RODiT is no longer fatal at creation:** when no RODiT token is found on-chain for the implicit account, `create()` still succeeds with a minimal/partial configuration (signroot works without an initial RODiT). The condition is logged at **error** level (`No RODiT instances found for implicit account`) with an `own_rodit_not_found_total` metric, and the stored config is marked `configLevel: "partial"`. Check `hasOwnRodit()` at startup to decide whether that is fatal for your deployment.
+
 #### Instance Methods
 
 ##### authenticate(req, res, next)
@@ -2375,6 +2401,22 @@ const credentials = await roditManager.getCredentials('server')
 
 **Returns:** `RoditManager` instance
 
+##### hasOwnRodit()
+
+**Since 11.1.0.** Check whether a real own RODiT token was found on-chain for the implicit account.
+
+Returns `false` when initialization fell back to the minimal/partial configuration (no RODiT found, or the config is not loaded at all). Host APIs call this at startup to decide whether a missing RODiT is fatal for their deployment (log the error and exit) or acceptable (signroot-only operation).
+
+```javascript
+const client = await RoditClient.create('server')
+if (!(await client.hasOwnRodit())) {
+  logger.error('No own RODiT found for implicit account — exiting')
+  process.exit(1)
+}
+```
+
+**Returns:** `Promise<boolean>` — `true` only when `own_rodit.token_id` is a non-empty string
+
 ##### getSessionManager()
 
 Get the session manager.
@@ -2530,7 +2572,7 @@ const {
   authenticate_logout,   // Logout authentication middleware (expired-token tolerant)
   login_client,          // Login handler
   logout_client,         // Logout handler
-  refresh_client,        // Optional POST /api/refresh handler
+  refresh_client,        // Host-mounted POST /api/refresh; SDK clients use New-Token
   login_client_withnep413, // NEP-413 login
   login_portal,          // Portal authentication
   login_server,          // Outbound peer login

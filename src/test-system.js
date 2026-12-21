@@ -24,6 +24,7 @@ const testModuleMapping = {
   authentication: "./test-modules/authentication-test",
   authenticationComprehensive: "./test-modules/authentication-comprehensive",
   loginNonceReplay: "./test-modules/login-nonce-replay",
+  atelierApi: "./test-modules/atelier-api",
   security: "./test-modules/security",
   rateLimiting: "./test-modules/rate-limiting",
   contentType: "./test-modules/content-type",

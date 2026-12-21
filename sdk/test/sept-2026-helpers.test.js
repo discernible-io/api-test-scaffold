@@ -18,7 +18,6 @@ const {
   normalizeOptionalLoginNonce,
   buildLoginSigningMessageBytes,
   generateLoginNonce,
-  clearLoginNonceReplayCacheForTests,
   tryConsumeLoginNonce,
 } = require(path.join(__dirname, "../lib/auth/login-nonce"));
 
@@ -94,11 +93,9 @@ test("buildLoginSigningMessageBytes binds nonce when present", () => {
 });
 
 test("tryConsumeLoginNonce is single-use", () => {
-  clearLoginNonceReplayCacheForTests();
   const nonce = generateLoginNonce();
   assert.strictEqual(tryConsumeLoginNonce("id", nonce), true);
   assert.strictEqual(tryConsumeLoginNonce("id", nonce), false);
-  clearLoginNonceReplayCacheForTests();
 });
 
 console.log(`\nsept-2026-helpers.test.js: ${passed} passed, ${failed} not-passed`);
